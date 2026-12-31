@@ -37,6 +37,32 @@ struct Dated {
 
 pub fn Card.made(c: Card) -> bool { c.runs > 0 && c.spoken == c.runs }
 
+/// The formats a library can be narrowed to, in the order they are shown.
+pub const FORMATS: [str; 6] = ["EPUB", "PDF", "MOBI", "HTML", "Text", "Markdown"]
+
+/// The format of the book's file, one of `FORMATS`.
+pub fn Card.format(c: Card) -> str {
+    let low = std.text.ascii_lower_str(c.file)
+    let bytes: [u8] = low
+    let at = bytes.len()
+    while at > 0 && bytes[at - 1] != '.' { at -= 1 }
+    match std.text.from_utf8_lossy(bytes[at..bytes.len()]) {
+        "epub" => "EPUB"
+        "pdf" => "PDF"
+        "html" | "htm" | "xhtml" => "HTML"
+        "txt" | "text" => "Text"
+        "md" | "markdown" | "mdown" => "Markdown"
+        _ => "MOBI"
+    }
+}
+
+/// How many books there are of each of `FORMATS`.
+pub fn formats(cards: Vec<Card>) -> Vec<u64> {
+    let out: Vec<u64> = Vec.filled(FORMATS.len(), 0)
+    for c in cards { for i in 0..FORMATS.len() { if c.format() == FORMATS[i] { out[i] += 1 } } }
+    out
+}
+
 /// A card has one field per line.
 fn one_line(s: str) -> str { std.text.replace(std.text.replace(s, "\n", " "), "\r", " ") }
 

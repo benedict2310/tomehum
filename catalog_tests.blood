@@ -88,3 +88,10 @@ test "file names are safe in Finder" {
     assert file_name("Either/Or: part 1") == "Either-Or- part 1"
     assert file_name("..") == "Audiobook"
 }
+
+test "a book's format comes from its file name" {
+    for (file, format) in [("A.EPUB", "EPUB"), ("b.v2.pdf", "PDF"), ("c.prc", "MOBI"), ("d.htm", "HTML"), ("e.txt", "Text"), ("f.markdown", "Markdown")] {
+        assert Card { file: file.clone() }.format() == format
+    }
+    assert formats([Card { file: "a.txt" }, Card { file: "b.text" }, Card { file: "c.pdf" }]) == [0, 1, 0, 0, 2, 0]
+}

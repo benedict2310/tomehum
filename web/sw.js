@@ -45,8 +45,8 @@ self.addEventListener('fetch', (e) => {
     const kept = await cache.match(e.request, { ignoreSearch: true });
     if (kept) return isolated(kept);
     const fresh = await fetch(e.request);
-    // Parts only some devices need, such as one of the voice's builds, are kept once used.
-    if (fresh.ok) await cache.put(url.pathname, fresh.clone());
+    // Parts only some devices need, such as one of the voice's builds, are kept once used, if there is room.
+    if (fresh.ok) await cache.put(url.pathname, fresh.clone()).catch(() => {});
     return isolated(fresh);
   })());
 });

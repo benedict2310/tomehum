@@ -1,0 +1,119 @@
+/// Finds the picture on a book's cover. What it returns is the picture's file as the book holds it.
+namespace bloodbook
+
+/// Whether `data` opens like a picture: JPEG, PNG, GIF, WebP or SVG.
+fn is_picture(data: [u8]) -> bool {
+    if data.len() < 64 { return false }
+    if data[0] == 0xFF && data[1] == 0xD8 { return true }
+    if data[0] == 0x89 && data[1] == 'P' { return true }
+    if data.starts_with(std.bytes.of_str("GIF8")) || data.starts_with(std.bytes.of_str("RIFF")) { return true }
+    data[0] == '<' && std.text.from_utf8_lossy(data[0..std.num.min(data.len(), 600)]).contains("<svg")
+}
+
+/// Where the first picture of a page is, or "". With `named` only one that calls itself a cover counts.
+pub fn page_picture(page: [u8], named: bool) -> str {
+    let i = next_tag(page, 0)
+    while i < page.len() {
+        if is_tag(page, i, "img") || is_tag(page, i, "image") {
+            let inside = page[i..std.num.min(tag_end(page, i), page.len())]
+            for name in ["src", "xlink:href", "href"] {
+                let at = attribute(inside, name)
+                if at == "" { continue }
+                let said = std.text.lower("${attribute(inside, "id")} ${attribute(inside, "class")} ${attribute(inside, "alt")} ${if at.starts_with("data:") { "" } else { at.clone() }}")
+                if !named || said.contains("cover") { return at }
+            }
+        }
+        i = next_tag(page, i + 1)
+    }
+    ""
+}
+
+/// Whether a page shows a picture and next to no words.
+fn is_picture_page(page: [u8]) -> bool {
+    let book = Book.new(256)
+    read_markup(mut book, page) catch { std.Malformed { .. } => return false }
+    book.text.len() < 200
+}
+
+fn epub_cover(data: [u8]) -> Option<Vec<u8>> {
+    try {
+        let zipped = zip.Archive.from_bytes(data)?
+        let opts = zip.Options {}
+        let path = package_path(zipped.bytes("META-INF/container.xml", opts)?)?
+        let opf = parse_opf(zipped.bytes(path, opts)?, path)?
+        // Said outright first, then by the older ways, then by name.
+        let tries: Vec<str> = []
+        for item in opf.items { if item.cover { tries.push(item.path.clone()) } }
+        for item in opf.items { if opf.cover != "" && item.id == opf.cover { tries.push(item.path.clone()) } }
+        for e in opf.fronts { tries.push(e.path.clone()) }
+        for item in opf.items {
+            let low = std.text.lower(item.path)
+            let name = std.text.split(low, "/")
+            if name[name.len() - 1].starts_with("cover.") { tries.push(item.path.clone()) }
+        }
+        let said = tries.len()
+        if opf.spine.len() > 0 { for item in opf.items { if item.id == opf.spine[0] { tries.push(item.path.clone()) } } }
+        for k in 0..tries.len() {
+            let .Some(entry) = zipped.find(tries[k]) else { continue }
+            let found = zipped.bytes_at(entry, opts) catch { _ => continue }
+            if is_picture(found) { return .Some(found) }
+            // The cover may be a page around the picture. The first page counts only if it is little else.
+            if k >= said && !is_picture_page(found) { continue }
+            let inner = page_picture(found, false)
+            if inner == "" { continue }
+            let .Some(at) = zipped.find(resolve(tries[k], inner)) else { continue }
+            let picture = zipped.bytes_at(at, opts) catch { _ => continue }
+            if is_picture(picture) { return .Some(picture) }
+        }
+    } catch { _ => () }
+    .None
+}
+
+/// The cover is a record of its own. The header counts it from the first picture.
+fn mobi_cover(data: [u8]) -> Option<Vec<u8>> {
+    try {
+        let count = be(data, 76, 2)?
+        let (h0, h1) = record(data, count, 0)?
+        let head = data[h0..h1]
+        if head.len() < 132 || be(head, 16, 4)? != 0x4D4F4249 || be(head, 128, 4)? & 0x40 == 0 { return .None }
+        let from = 16 + be(head, 20, 4)?
+        if be(head, from, 4)? != 0x45585448 { return .None }
+        let at = from + 12
+        for _ in 0..be(head, from + 8, 4)? {
+            let len = be(head, at + 4, 4)?
+            if len < 8 { return .None }
+            if be(head, at, 4)? == 201 && len == 12 {
+                let (a, b) = record(data, count, be(head, 108, 4)? + be(head, at + 8, 4)?)?
+                if is_picture(data[a..b]) { return .Some(data[a..b].to_vec()) }
+            }
+            at += len
+        }
+    } catch { Unreadable { .. } => () }
+    .None
+}
+
+/// A page's cover lies next to it, or inside it as text.
+fn html_cover(path: str, data: [u8]) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let at = page_picture(data, true)
+    if at == "" || at.contains("://") { return .None }
+    if at.starts_with("data:") {
+        let bytes: [u8] = at
+        let cut = std.num.min(find_byte(bytes, 0, ',') + 1, bytes.len())
+        let found: Vec<u8> = Vec.filled(bytes.len(), 0)
+        let n = std.enc.base64_decode_into(bytes[cut..bytes.len()], .Standard, mut found) catch { _ => return .None }
+        found.truncate(n)
+        return if is_picture(found) { .Some(found) } else { .None }
+    }
+    let found = std.sys.Fs.read("/${resolve(path, at)}") catch { std.sys.IoError { .. } => return .None }
+    if is_picture(found) { .Some(found) } else { .None }
+}
+
+/// The picture on the cover of any book but a PDF, whose pages have to be drawn first.
+pub fn cover_of(path: str, data: [u8]) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    match format_of(path, data) {
+        "EPUB" => epub_cover(data)
+        "MOBI" => mobi_cover(data)
+        "HTML" => html_cover(path, data)
+        _ => .None
+    }
+}

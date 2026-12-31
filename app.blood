@@ -79,6 +79,8 @@ struct App {
     /// The library is shown. A loaded book keeps playing behind it.
     home: bool = true
     cards: Vec<Card> = []
+    /// The format the library is narrowed to, or "".
+    only: str = ""
     /// Points of the library scrolled past.
     down: f32 = 0.0
     /// The book whose removal waits for a yes.
@@ -174,6 +176,7 @@ fn App.open(mut a: App, path: str) needs { PdfKit, QueuePlayer, std.sys.Fs, std.
             file: one_line(std.path.file_name_in(std.path.host_flavor(), path) catch { std.NotFound { .. } => "book" })
             title: one_line(if book.title == "" { file_title(path) } else { book.title.clone() })
             author: one_line(book.author)
+            format: format_of(path, data)
             // About 15 letters a second is an unhurried reading pace.
             minutes: script.length() / (15 * 60)
             first: script.first
@@ -181,6 +184,8 @@ fn App.open(mut a: App, path: str) needs { PdfKit, QueuePlayer, std.sys.Fs, std.
             lines: script.lines.len()
             reader: a.library.reader
         }
+        // A new book must not be hidden.
+        a.only = ""
         a.library.add(card, data) catch {
             std.sys.IoError { .. } => {
                 a.go_home()
@@ -210,8 +215,11 @@ fn App.resume(mut a: App, card: Card) needs { PdfKit, QueuePlayer, std.sys.Fs, s
     }
     try {
         let path = a.library.book(card)
-        let script = clean(open_book(path, std.sys.Fs.read(path)?)?)
-        a.enter(card.clone(), script)
+        let data = std.sys.Fs.read(path)?
+        let script = clean(open_book(path, data)?)
+        let c = card.clone()
+        c.format = format_of(path, data)
+        a.enter(c, script)
     } catch {
         Unreadable { why } => a.problem = why
         std.sys.IoError { .. } => a.problem = "The library's copy of this book is missing. Remove it and add it again."
@@ -902,6 +910,38 @@ const SHELF: f32 = 92.0
 const GAP: f32 = 8.0
 const SHELVES_TOP: f32 = 124.0
 
+/// Buttons that narrow the library to one format. True when they are shown, which takes books of two formats.
+fn App.draw_formats(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool) -> bool
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText } fails { bloodkit.Broken } {
+    let counts = formats(a.cards)
+    let kinds: u64 = 0
+    let kept = false
+    for i in 0..counts.len() {
+        if counts[i] > 0 { kinds += 1 }
+        if counts[i] > 0 && FORMATS[i] == a.only { kept = true }
+    }
+    if !kept || kinds < 2 { a.only = "" }
+    if kinds < 2 { return false }
+    let x = LEFT - 14.0
+    let chosen = a.only.clone()
+    for i in 0..counts.len() + 1 {
+        let name = if i == 0 { "" } else { FORMATS[i - 1] }
+        let n = if i == 0 { a.cards.len() } else { counts[i - 1] }
+        if n == 0 { continue }
+        let label = "${if i == 0 { "All" } else { name }}  $n"
+        let on = name == a.only
+        let w = gpu.line(label, 14.0, on)?.advance / gpu.atlas.scale + 32.0
+        if button(mut gpu, mut a.quads, mut a.feel, f, clicked, label, x, SHELVES_TOP - 4.0, w, on)? && !on {
+            chosen = name.clone()
+            a.down = 0.0
+            a.leaving = ""
+        }
+        x += w + 8.0
+    }
+    a.only = chosen
+    true
+}
+
 fn App.draw_library(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool, t: f32)
     needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, PdfKit, QueuePlayer, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { bloodkit.Broken } {
     let bar = a.begun || !a.has_voice
@@ -917,21 +957,25 @@ fn App.draw_library(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicke
     }
     let _ = gpu.write(mut a.quads, said, 13.0, false, LEFT, 102.0, if a.over || a.problem != "" { EMBER } else { QUIET })?
     let floor = if bar { f.height - BAR } else { f.height }
-    let all = a.cards.len().to_f32() * (SHELF + GAP) + 16.0
-    a.down = std.num.max(0.0, std.num.min(a.down, all - (floor - SHELVES_TOP)))
+    let shelves = if a.draw_formats(mut gpu, f, clicked)? { SHELVES_TOP + 50.0 } else { SHELVES_TOP }
+    let shown: Vec<u64> = []
+    for i in 0..a.cards.len() { if a.only == "" || a.cards[i].format == a.only { shown.push(i) } }
+    let all = shown.len().to_f32() * (SHELF + GAP) + 16.0
+    a.down = std.num.max(0.0, std.num.min(a.down, all - (floor - shelves)))
     let left = LEFT - 14.0
     let right = f.width - left
     let list = a.quads.len()
     let open: Option<Pose> = .None
     // Only what can be seen can be clicked.
-    let seen = f.cursor_y >= SHELVES_TOP - 6.0 && f.cursor_y < floor
+    let seen = f.cursor_y >= shelves - 6.0 && f.cursor_y < floor
     let g = if seen { f } else { bloodkit.Frame { cursor_x: -1000.0, cursor_y: -1000.0, ..f } }
     let tx = LEFT + 66.0
-    let picked: Option<u64> = .None
+    let picked: Option<(u64, f32)> = .None
     let removed: Option<u64> = .None
-    for i in 0..a.cards.len() {
-        let y = SHELVES_TOP + i.to_f32() * (SHELF + GAP) - a.down
-        if y + SHELF < SHELVES_TOP - 12.0 || y > floor { continue }
+    for k in 0..shown.len() {
+        let i = shown[k]
+        let y = shelves + k.to_f32() * (SHELF + GAP) - a.down
+        if y + SHELF < shelves - 12.0 || y > floor { continue }
         let c = if a.loaded && a.shelf.card.id == a.cards[i].id { a.shelf.card.clone() } else { a.cards[i].clone() }
         let inside = g.cursor_x >= left && g.cursor_x < right && g.cursor_y >= y && g.cursor_y < y + SHELF
         let warm = a.feel.touch(c.id, inside)
@@ -961,7 +1005,7 @@ fn App.draw_library(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicke
                 edge -= 142.0
             }
         }
-        if inside && clicked && !taken { picked = .Some(i) }
+        if inside && clicked && !taken { picked = .Some((i, y)) }
         let room = edge - tx - 10.0
         let _ = gpu.write(mut a.quads, fitted(c.title, 16.0, true, room)?, 16.0, true, tx, y + 34.0, INK)?
         let by = if c.author == "" { length_of(c.minutes) } else { "${c.author}  \u{b7}  ${length_of(c.minutes)}" }
@@ -970,18 +1014,18 @@ fn App.draw_library(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicke
         let far = if asking { "The library's copy and all audio files are deleted." } else if c.pieces == 0 { "Not started" } else { "${percent(c.piece, c.pieces)}% read  \u{b7}  $audio" }
         let _ = gpu.write(mut a.quads, fitted(far, 12.0, false, room)?, 12.0, false, tx, y + 73.0, QUIET)?
     }
-    bloodkit.clip(mut a.quads, list, SHELVES_TOP - 12.0, floor)
+    bloodkit.clip(mut a.quads, list, shelves - 12.0, floor)
     let n = a.quads.len()
     a.arrive(0, n, t)
     if open is .Some(p) {
         a.draw_open_book(p, t)
-        if t >= 1.0 { bloodkit.clip(mut a.quads, n, SHELVES_TOP - 12.0, floor) }
+        if t >= 1.0 { bloodkit.clip(mut a.quads, n, shelves - 12.0, floor) }
     } else {
         a.stood = Pose { size: 0.0, ..a.stood }
     }
     if bar { a.draw_bar(mut gpu, f, clicked)? }
-    if picked is .Some(i) {
-        a.stood = Pose { x: LEFT + 22.0, y: SHELVES_TOP + i.to_f32() * (SHELF + GAP) - a.down + SHELF * 0.5, size: 70.0 }
+    if picked is .Some((i, y)) {
+        a.stood = Pose { x: LEFT + 22.0, y: y + SHELF * 0.5, size: 70.0 }
         a.resume(a.cards[i].clone())
     }
     if removed is .Some(i) { a.remove(a.cards[i].clone()) }

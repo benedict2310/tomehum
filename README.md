@@ -7,7 +7,7 @@ Drop an EPUB, MOBI, PDF, HTML, Markdown or text book on the window and listen to
 - Leaves out program listings and tables with headed columns. In a PDF, where nothing marks a listing, some lines still get through.
 - Plays while the rest is being spoken, and goes on where it stopped after quitting.
 - Downloads a voice from the first screen. A download that stops goes on where it was.
-- Keeps a library: its own copy of every book, how far you are, and the audio made so far. Removing a book deletes all of that, after asking.
+- Keeps a library: its own copy of every book, how far you are, and the audio made so far. With books of several formats, buttons narrow it to one of them. Removing a book deletes all of that, after asking.
 - "Show in Finder" saves a finished book as one chaptered M4B in `Music/Bloodbook` and selects it, ready to copy anywhere.
 
 With "Reduce motion" on in macOS, the window keeps still.

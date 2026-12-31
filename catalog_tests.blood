@@ -88,3 +88,14 @@ test "file names are safe in Finder" {
     assert file_name("Either/Or: part 1") == "Either-Or- part 1"
     assert file_name("..") == "Audiobook"
 }
+
+test "a book's format comes from its content, then from its name" {
+    assert format_of("renamed", "PK\u{3}\u{4} zip") == "EPUB" && format_of("a.txt", "%PDF-1.7") == "PDF"
+    for (file, format) in [("d.HTM", "HTML"), ("e.v2.txt", "Text"), ("f.markdown", "Markdown"), ("g", "")] { assert format_of(file, []) == format }
+    let c = Card.read("x", Card { file: "renamed", format: "EPUB" }.write()) ?? Card {}
+    assert c.format == "EPUB"
+    // A card written before formats were kept.
+    let old = Card.read("y", "Dune.EPUB\n\n\n0\nx\n0\n0\n0\n0\n0\n\n\n\n") ?? Card {}
+    assert old.format == "EPUB"
+    assert formats([c, Card { format: "Text" }, Card { format: "Text" }]) == [1, 0, 0, 0, 2, 0]
+}

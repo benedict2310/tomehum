@@ -360,7 +360,12 @@ async function keep() {
   const { book } = state;
   if (!book) return;
   Object.assign(book.card, { touched: Date.now(), piece: pieceNow() ?? 0 });
-  await store.put('cards', book.card.id, book.card).catch(() => (state.note = 'Your place could not be saved.'));
+  const there = await store.keepCard(book.card).catch(() => (state.note = 'Your place could not be saved.'));
+  if (there || state.book !== book) return;
+  const reading = inReader();
+  closeBook();
+  $('bar').hidden = true;
+  if (reading) await goHome();
 }
 
 /** Gets the audio going from a piece on. Playing is up to the reader. */

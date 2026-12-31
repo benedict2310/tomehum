@@ -37,6 +37,15 @@ export async function cards() {
   return all.sort((a, b) => b.touched - a.touched);
 }
 
+/** Saves how far a book is. False if it was removed, as another tab may do. */
+export const keepCard = (card) =>
+  run('cards', 'readwrite', (t) => {
+    const cards = t.objectStore('cards');
+    const ask = cards.getKey(card.id);
+    ask.onsuccess = () => ask.result !== undefined && cards.put(card, card.id);
+    return ask;
+  }).then((key) => key !== undefined);
+
 /** Adds a book. It is there completely or not at all. */
 export const add = (card, file) =>
   run(['cards', 'files'], 'readwrite', (t) => {

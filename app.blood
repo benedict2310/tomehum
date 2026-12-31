@@ -244,9 +244,15 @@ fn App.change_voice(mut a: App) needs { QueuePlayer, std.sys.Fs, std.sys.Process
     }
 }
 
-fn App.export(mut a: App) needs { std.sys.Env, std.sys.Process } {
+fn App.export(mut a: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let name = std.text.replace(a.shelf.title, "/", "-")
-    let to = "${std.sys.Env.var("HOME") ?? "/tmp"}/Downloads/$name.m4b"
+    let stem = "${std.sys.Env.var("HOME") ?? "/tmp"}/Downloads/$name"
+    let to = "$stem.m4b"
+    let copy: u64 = 2
+    while std.sys.Fs.exists(to) ?? false {
+        to = "$stem $copy.m4b"
+        copy += 1
+    }
     let child = a.library.export(a.shelf.path, a.shelf.script.first, to) catch {
         std.sys.IoError { .. } => {
             a.note = "The audiobook could not be saved."

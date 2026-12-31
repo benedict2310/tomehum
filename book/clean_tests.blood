@@ -55,3 +55,9 @@ test "chapters of one short paragraph stay" {
     assert from_lines(text).lines.len() == 12
     assert from_lines("$text$PROSE").lines.len() == 13
 }
+
+test "a long title in a heading tag is a chapter" {
+    let b = Book.new(64)
+    read_markup(mut b, std.bytes.of_str("<h2>Chapter 4. In which the travellers lose their way, find an inn, and wish that they had not</h2><p>$PROSE</p>"))?
+    assert clean(b).lines[0].role == .Chapter
+}

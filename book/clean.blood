@@ -243,7 +243,7 @@ pub fn clean(book: Book) -> Script {
             continue
         }
         owed += star_marks(raw)
-        let short = raw.len() <= SHORT
+        let short = raw.len() <= (if b.kind == .Heading { LONG } else { SHORT })
         let low = if short { std.text.lower(std.text.from_utf8_lossy(raw).trim()) } else { "" }
         if short && is_page_number(low) && b.kind != .Heading { continue }
         let start = script.text.len()

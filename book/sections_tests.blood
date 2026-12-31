@@ -114,3 +114,12 @@ test "a rule that opens a Markdown file hides nothing" {
     let b = read_markdown("---\n\nRain.\n\n---\n\nSun.\n")?
     assert b.block_text(0)? == "Rain." && b.blocks.len() == 2
 }
+
+test "Markdown front matter can open with a comment or a blank line" {
+    for top in ["# Made by hand\n", "\n", "\n# Made by hand\n\n"] {
+        let b = read_markdown("---\n${top}title: Rain\nauthor: A. Writer\n---\n\nSun.\n")?
+        assert b.title == "Rain" && b.author == "A. Writer" && b.blocks.len() == 1
+    }
+    let talk = read_markdown("---\n\n# Chapter 1\n\nTom: Hello.\n\n---\n\nSun.\n")?
+    assert talk.blocks.len() == 3
+}

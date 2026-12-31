@@ -19,9 +19,13 @@ fn read_front(mut book: Book, data: [u8]) -> u64 {
     if std.text.from_utf8_lossy(data[0..i]).trim() != "---" { return 0 }
     i += 1
     // Without a name and a colon under it, the line is a rule between scenes.
-    let k = std.num.min(i, data.len())
+    let first = std.num.min(i, data.len())
+    while first < data.len() && (data[first] == '#' || is_blank(data, first, line_end(data, first))) { first = std.num.min(line_end(data, first) + 1, data.len()) }
+    let k = first
     while k < data.len() && data[k] != ':' && (is_name(data[k]) || data[k] == '_') { k += 1 }
-    if k <= i || k >= data.len() || data[k] != ':' { return 0 }
+    if k <= first || k >= data.len() || data[k] != ':' { return 0 }
+    // Further down, "Tom: Hello" under a heading is more likely speech than a name.
+    if first > i && data[first] >= 'A' && data[first] <= 'Z' { return 0 }
     while i < data.len() {
         let end = line_end(data, i)
         let line = std.text.from_utf8_lossy(data[i..end])

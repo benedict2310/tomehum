@@ -1,0 +1,35 @@
+diff --git a/ptts-ffi/Cargo.toml b/ptts-ffi/Cargo.toml
+index 00fcab1..90b3c2c 100644
+--- a/ptts-ffi/Cargo.toml
++++ b/ptts-ffi/Cargo.toml
+@@ -26,6 +26,8 @@ xn = { workspace = true }
+ 
+ [features]
+ default = []
++# Runs Phonon on the CPU on Apple platforms too, from a checkpoint folder.
++cpu-engine = []
+ # The CPU kernels speech to text runs on: Apple's Accelerate for the float matmuls, and Arm
+ # KleidiAI's SME2 kernels for the q8_0 linears on CPUs that have SME2 (a no-op elsewhere).
+ # `ios/build-xcframework.sh` turns both on; Phonon's Core ML engine does not use them.
+diff --git a/ptts-ffi/src/lib.rs b/ptts-ffi/src/lib.rs
+index 08932b2..2e3737b 100644
+--- a/ptts-ffi/src/lib.rs
++++ b/ptts-ffi/src/lib.rs
+@@ -19,13 +19,13 @@ use std::ffi::{CStr, CString, c_char, c_void};
+ use std::panic::{AssertUnwindSafe, catch_unwind};
+ use std::path::Path;
+ 
+-#[cfg(target_vendor = "apple")]
++#[cfg(all(target_vendor = "apple", not(feature = "cpu-engine")))]
+ mod coreml;
+-#[cfg(target_vendor = "apple")]
++#[cfg(all(target_vendor = "apple", not(feature = "cpu-engine")))]
+ use coreml::Engine;
+-#[cfg(not(target_vendor = "apple"))]
++#[cfg(any(not(target_vendor = "apple"), feature = "cpu-engine"))]
+ mod cpu;
+-#[cfg(not(target_vendor = "apple"))]
++#[cfg(any(not(target_vendor = "apple"), feature = "cpu-engine"))]
+ use cpu::Engine;
+ pub mod stt;
+ #[cfg(target_vendor = "apple")]

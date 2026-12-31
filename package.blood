@@ -38,6 +38,8 @@ Package {
             // PDF
             "PDFDocument", "fileURLWithPath:", "initWithURL:", "isLocked", "pageCount", "pageAtIndex:", "string",
             "characterBoundsAtIndex:", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",
+            // Voice
+            "ptts_*", "bb_take_audio", "memset",
             // Metal
             "MTLCreateSystemDefaultDevice", "CAMetalLayer", "MTLRenderPassDescriptor", "MTLRenderPipelineDescriptor",
             "MTLTextureDescriptor", "setDevice:", "setPixelFormat:", "setDrawableSize:", "setContentsScale:",
@@ -56,6 +58,6 @@ Package {
             "replaceRegion:mipmapLevel:withBytes:bytesPerRow:", "getBytes:bytesPerRow:fromRegion:mipmapLevel:", "waitUntilCompleted", "status",
             "GPUStartTime", "GPUEndTime",
         ]
-        macos: Link { frameworks: ["Cocoa", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "PDFKit"] }
+        macos: Link { frameworks: ["Cocoa", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "PDFKit", "Accelerate", "CoreML", "IOSurface", "CoreVideo", "Foundation"], libs: ["ptts_ffi", "c++", "iconv"], lib_dirs: ["vendor/lib"] }
     }
 }

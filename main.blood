@@ -1,11 +1,12 @@
 /// `bloodbook [FILE]` opens the window. `--read FILE` prints the script instead,
+/// `--speak FILE COUNT WAV` speaks its first pieces to a file,
 /// and `--seconds N [FILE]` closes the window after N seconds.
 namespace bloodbook
 
 pub fn main() -> u8 {
     provide {
         bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, bloodkit.Drop
-        PdfKit, objc.Runtime, objc.DarwinAutoreleasePool, std.sys.Host, std.tasks.PoolTasks
+        PdfKit, Speech, objc.Runtime, objc.DarwinAutoreleasePool, std.sys.Host, std.tasks.PoolTasks
     } {
         run() catch {
             std.sys.IoError { .. } => {
@@ -20,6 +21,10 @@ pub fn main() -> u8 {
                 std.sys.Stdio.eprintln("bloodbook: $why")
                 1
             }
+            Mute { why } => {
+                std.sys.Stdio.eprintln("bloodbook: $why")
+                1
+            }
             std.Malformed { .. } => {
                 std.sys.Stdio.eprintln("bloodbook: the book has broken text")
                 1
@@ -31,10 +36,14 @@ pub fn main() -> u8 {
 fn run() -> u8
     needs {
         bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, bloodkit.Drop
-        PdfKit, objc.AutoreleasePool, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks
-    } fails { bloodkit.Broken, std.sys.IoError, Unreadable, std.Malformed } {
+        PdfKit, Speech, objc.AutoreleasePool, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks
+    } fails { bloodkit.Broken, std.sys.IoError, Unreadable, std.Malformed, Mute } {
     let args = std.os.args()
     if args.len() == 2 && args[0] == "--read" { return print_script(args[1])? }
+    if args.len() == 4 && args[0] == "--speak" {
+        let count = std.num.parse_u64(args[2]) catch { _ => fail bloodkit.Broken { why: "--speak takes FILE COUNT WAV" } }
+        return speak_sample(args[1], count, args[3])?
+    }
     if args.len() >= 2 && args[0] == "--seconds" {
         let n = std.num.parse_u64(args[1]) catch { _ => fail bloodkit.Broken { why: "--seconds takes a whole number" } }
         return show(if args.len() > 2 { args[2] } else { "" }, .Some(n))?
@@ -64,5 +73,31 @@ fn print_script(path: str) -> u8 needs { PdfKit, std.sys.Fs, std.sys.Stdio, std.
     std.sys.Stdio.eprintln("read ${(read - began) / 1000} us, clean ${(done - read) / 1000} us")
     std.sys.Stdio.eprintln("${script.lines.len()} lines, $chapters headings, starts at line ${script.first}")
     for i in script.first..script.lines.len() { std.sys.Stdio.write_out("${script.line_text(i)}\n")? }
+    0
+}
+
+/// Speaks the first `count` pieces of a book into a WAV file and reports the speed.
+fn speak_sample(path: str, count: u64, to: str) -> u8 needs { PdfKit, Speech, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed, Mute } {
+    let script = clean(open_book(path, std.sys.Fs.read(path)?)?)
+    let pieces = cut(script)
+    let voice = Voice.open("vendor/voices/en", "en")?
+    defer Voice.close(voice)
+    let sound = std.bytes.Bytes.new()
+    let began = std.perf.now_ns()
+    let first: u64 = 0
+    for i in 0..std.num.min(count, pieces.len()) {
+        let p = pieces[i]
+        let pcm = voice.speak(std.text.from_utf8_lossy(script.text.view_range(p.start, p.end)), 7)?
+        push_samples(mut sound, pcm)
+        if i == 0 { first = (std.perf.now_ns() - began) / 1000000 }
+        let quiet: Vec<f32> = Vec.filled(rest_samples(p.rest), 0.0)
+        push_samples(mut sound, quiet)
+    }
+    let ms = (std.perf.now_ns() - began) / 1000000
+    let seconds = sound.len() / 2 / RATE.to_u64()
+    std.sys.Stdio.eprintln("$seconds s of audio in $ms ms, first piece after $first ms")
+    let file = wav_header(RATE.to_u64(), sound.len())
+    file.push_bytes(sound.view_of())
+    std.sys.Fs.write(to, file.view_of().to_vec())?
     0
 }

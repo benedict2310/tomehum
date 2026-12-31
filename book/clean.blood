@@ -252,12 +252,12 @@ pub fn clean(book: Book) -> Script {
         if end == start { continue }
         let heads = short && (b.kind == .Heading || names_chapter(low))
         if !short {
-            drop_contents(mut script, run, false)
+            drop_contents(mut script, book, run, false)
             run = script.lines.len() + 1
         }
         script.lines.push(Line { role: if heads { .Chapter } else { .Prose }, start, end, source: i })
     }
-    drop_contents(mut script, run, true)
+    drop_contents(mut script, book, run, true)
     script.first = find_start(script)
     script
 }
@@ -265,7 +265,7 @@ pub fn clean(book: Book) -> Script {
 /// Removes a table of contents from the lines after `run`. Unless the book
 /// ends there, it keeps the headings that open the next chapter: in "XXVII,
 /// XXVIII, BOOK ONE, CHAPTER I" the last two.
-fn drop_contents(mut s: Script, run: u64, ends: bool) {
+fn drop_contents(mut s: Script, book: Book, run: u64, ends: bool) {
     let n = s.lines.len()
     let heads: u64 = 0
     let first = n
@@ -278,13 +278,13 @@ fn drop_contents(mut s: Script, run: u64, ends: bool) {
         }
     }
     if heads < CONTENTS_RUN { return }
-    // Titles rarely end like sentences, so chapters of one short paragraph are not a list.
+    // A sentence found nowhere else is prose, so these are short chapters. A title comes back over its chapter.
     let told: u64 = 0
     for i in first..last {
         let line = s.lines[i]
-        if line.role == .Prose && ends_sentence(s.text.view_range(line.start, line.end)) { told += 1 }
+        if line.role == .Prose && ends_sentence(s.text.view_range(line.start, line.end)) && !comes_back(book, line.source) { told += 1 }
     }
-    if told * 2 >= heads { return }
+    if told * 4 >= heads { return }
     if ends {
         s.lines.truncate(first)
         return
@@ -294,6 +294,17 @@ fn drop_contents(mut s: Script, run: u64, ends: bool) {
     for i in last..n { kept.push(s.lines[i]) }
     s.lines.truncate(first)
     for line in kept { s.lines.push(line) }
+}
+
+/// Whether another block has the same text as block `i`.
+fn comes_back(book: Book, i: u64) -> bool {
+    let all = book.text.view_of()
+    let b = book.blocks[i]
+    for k in 0..book.blocks.len() {
+        let c = book.blocks[k]
+        if k != i && c.end - c.start == b.end - b.start && all[c.start..c.end] == all[b.start..b.end] { return true }
+    }
+    false
 }
 
 /// The first chapter heading with real prose under it, with its part heading.

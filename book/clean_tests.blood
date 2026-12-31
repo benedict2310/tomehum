@@ -61,3 +61,14 @@ test "a long title in a heading tag is a chapter" {
     read_markup(mut b, std.bytes.of_str("<h2>Chapter 4. In which the travellers lose their way, find an inn, and wish that they had not</h2><p>$PROSE</p>"))?
     assert clean(b).lines[0].role == .Chapter
 }
+
+test "a contents list goes even when its titles end like sentences" {
+    let list = ""
+    let body = ""
+    for n in ["I", "II", "III", "IV", "V", "VI"] {
+        list = "${list}CHAPTER $n\n\nTitle $n.\n\n"
+        body = "${body}CHAPTER $n\n\nTitle $n.\n\n$PROSE\n\n"
+    }
+    assert from_lines("$body$list").lines.len() == 18
+    assert from_lines("$list$body").lines.len() == 18
+}

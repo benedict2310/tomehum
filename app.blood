@@ -178,6 +178,13 @@ fn App.enter(mut a: App, move card: Card, move script: Script) needs { QueuePlay
     a.loaded = true
     a.home = false
     a.leaving = ""
+    // A book goes on in the voice its audio was made with.
+    a.library.reader = if card.pieces > 0 { card.reader } else { a.library.chosen }
+    a.has_voice = a.library.has_voice()
+    if !a.has_voice {
+        a.library.reader = a.library.chosen
+        a.has_voice = a.library.has_voice()
+    }
     a.waiting = if card.pieces > 0 { .Some(card.piece) } else { .None }
     a.shelf = Shelf { card, script }
     if a.has_voice && a.waiting is .Some(piece) { a.begin(piece) }

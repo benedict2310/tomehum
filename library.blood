@@ -40,7 +40,9 @@ pub struct Library {
     pub root: str
     /// The folder finished audiobooks are saved to, where the reader can find them.
     pub audiobooks: str
+    /// The voice in use, and the one chosen last, which new books get.
     pub reader: Reader = .Fast
+    pub chosen: Reader = .Fast
 }
 
 fn make_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -55,11 +57,13 @@ pub fn Library.open() -> Library needs { std.sys.Env, std.sys.Fs } fails { std.s
     make_folder("$root/audio")?
     make_folder("$root/books")?
     let chosen = std.sys.Fs.read_text("$root/voice") catch { _ => "" }
-    Library { reader: Reader.of(std.text.trim(chosen)), root, audiobooks: "$home/Music/Bloodbook" }
+    let r = Reader.of(std.text.trim(chosen))
+    Library { reader: r, chosen: r, root, audiobooks: "$home/Music/Bloodbook" }
 }
 
 pub fn Library.choose(mut l: Library, r: Reader) needs { std.sys.Fs } {
     l.reader = r
+    l.chosen = r
     let id: [u8] = r.id()
     let _ = try std.sys.Fs.write("${l.root}/voice", id.to_vec())
 }

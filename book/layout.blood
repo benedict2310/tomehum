@@ -19,6 +19,12 @@ fn edge_key(line: PrintLine, top: bool) -> str {
     std.bytes.Bytes.into_str_lossy(out)
 }
 
+/// A chapter heading with no number but its own, such as "Chapter 12: Snow", or "".
+fn chapter_key(line: PrintLine) -> str {
+    let low = std.text.lower(line.text.trim())
+    if numbers(low).len() == 1 && names_chapter(low) && !is_number(low) { low } else { "" }
+}
+
 /// A page of the book as a range of lines with its left margin.
 @derive(Copy)
 struct Leaf {
@@ -147,10 +153,20 @@ fn drop_edges(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
     let pages = leaves(lines)
     let seen: Map<str, u64> = Map.new()
     let keys: Map<u64, str> = Map.new()
+    // The last page that showed each chapter heading at an edge.
+    let shown: Map<str, u64> = Map.new()
+    let fresh: Map<u64, bool> = Map.new()
     for p in pages {
         for i in p.start..p.end {
             let top = i < p.start + EDGE
             if !top && i + EDGE < p.end { continue }
+            let chapter = chapter_key(lines[i])
+            if chapter != "" {
+                // Repeated on the next page or two, it is a running header after the first.
+                let page = lines[i].page
+                if shown.lookup_str(chapter) is .Some(before) && page <= before + 2 { } else { fresh.insert(i, true) }
+                shown.insert(chapter, page)
+            }
             let key = edge_key(lines[i], top)
             let n = seen.lookup_str(key) ?? 0
             seen.insert(key.clone(), n + 1)
@@ -161,7 +177,7 @@ fn drop_edges(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
     let out: Vec<PrintLine> = Vec.with_capacity(lines.len())
     let i: u64 = 0
     for line in move lines {
-        let running = if keys.lookup(i) is .Some(key) {
+        let running = if fresh.contains(i) { false } else if keys.lookup(i) is .Some(key) {
             // A bare number is a page number only when most pages carry one.
             let n = seen.lookup_str(key) ?? 0
             if key.len() == 1 { n * 2 > pages.len() } else { n >= few }

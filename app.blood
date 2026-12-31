@@ -901,7 +901,7 @@ fn App.draw_library(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicke
     } else if a.note != "" && !bar {
         a.note.clone()
     } else {
-        "Drop an EPUB, MOBI, PDF, HTML or text book anywhere to add it."
+        "Drop an EPUB, MOBI, PDF, HTML, Markdown or text book anywhere to add it."
     }
     let _ = gpu.write(mut a.quads, said, 13.0, false, LEFT, 102.0, if a.over || a.problem != "" { EMBER } else { QUIET })?
     let floor = if bar { f.height - BAR } else { f.height }

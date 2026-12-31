@@ -5,7 +5,8 @@ Drop an EPUB, MOBI, PDF, HTML or text book on the window and listen to it. Every
 - Finds where the book starts and leaves out licences, contents lists, page numbers and running headers. Click another line to start there.
 - Plays while the rest is being spoken, and goes on where it stopped after quitting.
 - Downloads a voice from the first screen. A download that stops goes on where it was.
-- Saves a chaptered M4B to Downloads.
+- Keeps a library: its own copy of every book, how far you are, and the audio made so far. Removing a book deletes all of that, after asking.
+- "Show in Finder" saves a finished book as one chaptered M4B in `Music/Bloodbook` and selects it, ready to copy anywhere.
 
 English only so far. Copy-protected books and scanned PDFs can't be read.
 

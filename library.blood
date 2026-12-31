@@ -1,4 +1,4 @@
-/// Where voices, audio and reading places are kept, and the helper processes that fill it.
+/// Where voices, books and audio are kept, and the helper processes that fill it.
 /// Each helper is this same program, so stopping one never disturbs the window.
 namespace bloodbook
 
@@ -38,6 +38,8 @@ pub fn Reader.bytes(r: Reader) -> u64 {
 
 pub struct Library {
     pub root: str
+    /// The folder finished audiobooks are saved to, where the reader can find them.
+    pub audiobooks: str
     pub reader: Reader = .Fast
 }
 
@@ -46,13 +48,14 @@ fn make_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 pub fn Library.open() -> Library needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
-    let root = "${std.sys.Env.var("HOME") ?? "/tmp"}/Library/Application Support/Bloodbook"
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    let root = "$home/Library/Application Support/Bloodbook"
     make_folder(root)?
     make_folder("$root/voices")?
     make_folder("$root/audio")?
-    make_folder("$root/places")?
+    make_folder("$root/books")?
     let chosen = std.sys.Fs.read_text("$root/voice") catch { _ => "" }
-    Library { reader: Reader.of(std.text.trim(chosen)), root }
+    Library { reader: Reader.of(std.text.trim(chosen)), root, audiobooks: "$home/Music/Bloodbook" }
 }
 
 pub fn Library.choose(mut l: Library, r: Reader) needs { std.sys.Fs } {
@@ -78,8 +81,8 @@ pub fn Library.speak(l: Library, book: str, first: u64, from: u64) -> std.sys.Io
     l.start("/usr/bin/nice", ["-n", "5", std.sys.Process.self_path()?, "--speak", book.clone(), "$first", "$from", "${std.sys.Process.pid()}", l.reader.id()])?
 }
 
-pub fn Library.export(l: Library, book: str, first: u64, to: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
-    l.start(std.sys.Process.self_path()?, ["--export", book.clone(), "$first", to.clone(), l.reader.id()])?
+pub fn Library.export(l: Library, reader: Reader, book: str, first: u64, to: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    l.start(std.sys.Process.self_path()?, ["--export", book.clone(), "$first", to.clone(), reader.id()])?
 }
 
 /// The download so far, which a stopped one goes on from.
@@ -124,32 +127,6 @@ pub fn Library.complaint(l: Library) -> str needs { std.sys.Fs } {
     let said = std.sys.Fs.read_text(l.log()) ?? ""
     let t = std.text.trim(said)
     if t.len() == 0 || t.len() > 160 { "The audio could not be made." } else { t.clone() }
-}
-
-/// Where the reader was: the first line and the piece being read.
-@derive(Copy)
-pub struct Place {
-    pub first: u64
-    pub piece: u64
-}
-
-fn Library.place_path(l: Library, script: Script) -> str {
-    let h = std.hash.Blake3.new()
-    h.update(script.text.view_of())
-    "${l.root}/places/${short_hex(h.finish())}"
-}
-
-pub fn Library.place(l: Library, script: Script) -> Option<Place> needs { std.sys.Fs } {
-    let said = std.sys.Fs.read_text(l.place_path(script)) catch { _ => return .None }
-    let n = numbers(said)
-    if n.len() < 2 || n[0] >= script.lines.len() { return .None }
-    .Some(Place { first: n[0], piece: n[1] })
-}
-
-pub fn Library.keep_place(l: Library, script: Script, place: Place) needs { std.sys.Fs } {
-    let words: std.bytes.Bytes = std.bytes.Bytes.new()
-    words.push_str("${place.first} ${place.piece}")
-    let _ = try std.sys.Fs.write(l.place_path(script), words.view_of().to_vec())
 }
 
 /// Whole numbers separated by anything else.

@@ -1,4 +1,4 @@
-/// The window: a place to drop a book, then the book with its starting line.
+/// The window: the library, or one book with its text and player.
 namespace bloodbook
 
 const WINDOW: bloodkit.WindowConfig = bloodkit.WindowConfig { title: "Bloodbook", width: 980.0, height: 720.0, min_width: 720.0, min_height: 480.0, background: true }
@@ -19,36 +19,56 @@ const QUIET: bloodkit.Ink = bloodkit.Ink { r: 0.93, g: 0.91, b: 0.87, a: 0.55 }
 const FAINT: bloodkit.Ink = bloodkit.Ink { r: 0.93, g: 0.91, b: 0.87, a: 0.10 }
 const EMBER: bloodkit.Ink = bloodkit.Ink { r: 0.95, g: 0.47, b: 0.22, a: 1.0 }
 
-const ROW: f32 = 34.0
+/// Height of one line of a paragraph, and the space around the paragraph.
+const LEAD: f32 = 21.0
+const AIR: f32 = 13.0
 const LEFT: f32 = 48.0
+/// Longer lines are hard to follow.
+const WIDEST: f32 = 900.0
 const LIST_TOP: f32 = 156.0
 const BAR: f32 = 88.0
 const SPEEDS: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 0.8]
 
+/// The open book.
 struct Shelf {
-    title: str
-    author: str
+    card: Card = Card {}
     script: Script
-    minutes: u64
-    path: str = ""
 }
 
-fn Shelf.empty() -> Shelf {
-    Shelf { title: "", author: "", script: Script { text: std.bytes.Bytes.new(), lines: [] }, minutes: 0 }
+fn Shelf.empty() -> Shelf { Shelf { script: Script { text: std.bytes.Bytes.new(), lines: [] } } }
+
+/// An audiobook being saved, to be shown in Finder.
+struct Saving {
+    id: str = ""
+    to: str = ""
+    sound: str = ""
 }
 
 /// What a helper process is doing for the window.
 @derive(Copy, Eq)
-enum Errand { Speak, Export, Voice }
+enum Errand { Speak, Export, Voice, Show }
 
 struct App {
     loaded: bool = false
+    /// The library is shown. A loaded book keeps playing behind it.
+    home: bool = true
+    cards: Vec<Card> = []
+    /// Points of the library scrolled past.
+    down: f32 = 0.0
+    /// The book whose removal waits for a yes.
+    leaving: str = ""
+    saving: Saving = Saving {}
+    /// When the card was last written.
+    kept: f32 = 0.0
     shelf: Shelf
     problem: str = ""
     /// The first line shown in the list.
     top: u64 = 0
     /// Points of line `top` already scrolled past.
     slide: f32 = 0.0
+    /// Where the shown paragraphs break into lines `measure` points wide.
+    breaks: Map<u64, Vec<u64>> = Map.new()
+    measure: f32 = 0.0
     quads: Vec<bloodkit.Quad>
     library: Library
     player: Player
@@ -90,35 +110,99 @@ fn file_title(path: str) -> str {
     if at < 2 { name.clone() } else { std.text.from_utf8_lossy(bytes[0..at - 1]) }
 }
 
+/// Adds the book at `path` to the library and opens it.
 fn App.open(mut a: App, path: str) needs { PdfKit, QueuePlayer, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     a.problem = ""
     try {
         let data = std.sys.Fs.read(path)?
+        let id = book_id(data)
+        if a.library.card(id) is .Some(c) {
+            a.resume(c)
+            return
+        }
         let book = open_book(path, data)?
         let script = clean(book)
-        a.leave()
-        // About 15 letters a second is an unhurried reading pace.
-        let minutes = script.text.len() / (15 * 60)
-        let place = a.library.place(script)
-        if place is .Some(p) { script.first = p.first }
-        a.top = script.first
-        a.slide = 0.0
-        a.loaded = true
-        a.shelf = Shelf {
+        let card = Card {
+            id
+            file: std.path.file_name_in(std.path.host_flavor(), path) catch { std.NotFound { .. } => "book" }
             title: if book.title == "" { file_title(path) } else { book.title.clone() }
             author: book.author.clone()
-            script
-            minutes
-            path: path.clone()
+            // About 15 letters a second is an unhurried reading pace.
+            minutes: script.text.len() / (15 * 60)
+            first: script.first
+            reader: a.library.reader
         }
-        a.waiting = .None
-        if place is .Some(p) {
-            if a.has_voice { a.begin(p.piece) } else { a.waiting = .Some(p.piece) }
+        a.library.add(card, data) catch {
+            std.sys.IoError { .. } => {
+                a.go_home()
+                a.problem = "The book can't be added. Is the disk full?"
+                return
+            }
         }
+        a.enter(card, script)
+    } catch {
+        Unreadable { why } => {
+            a.go_home()
+            a.problem = why
+        }
+        std.sys.IoError { .. } => {
+            a.go_home()
+            a.problem = "This file can't be opened."
+        }
+    }
+}
+
+/// Opens a book of the library where the reader left it.
+fn App.resume(mut a: App, card: Card) needs { PdfKit, QueuePlayer, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    a.problem = ""
+    if a.loaded && a.shelf.card.id == card.id {
+        a.home = false
+        return
+    }
+    try {
+        let path = a.library.book(card)
+        let script = clean(open_book(path, std.sys.Fs.read(path)?)?)
+        a.enter(card.clone(), script)
     } catch {
         Unreadable { why } => a.problem = why
-        std.sys.IoError { .. } => a.problem = "This file can't be opened."
+        std.sys.IoError { .. } => a.problem = "The library's copy of this book is missing. Remove it and add it again."
     }
+}
+
+fn App.enter(mut a: App, move card: Card, move script: Script) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
+    a.leave()
+    if card.first < script.lines.len() { script.first = card.first }
+    a.top = script.first
+    a.slide = 0.0
+    a.breaks.clear()
+    a.loaded = true
+    a.home = false
+    a.leaving = ""
+    a.waiting = if card.pieces > 0 { .Some(card.piece) } else { .None }
+    a.shelf = Shelf { card, script }
+    if a.has_voice && a.waiting is .Some(piece) { a.begin(piece) }
+}
+
+fn App.go_home(mut a: App) needs { std.sys.Fs } {
+    a.home = true
+    a.leaving = ""
+    a.cards = a.library.cards()
+}
+
+fn App.remove(mut a: App, card: Card) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
+    if a.busy(.Export) && a.saving.id == card.id {
+        a.stop(.Export)
+        let _ = try std.sys.Fs.remove("${a.saving.to}.part")
+    }
+    if a.loaded && a.shelf.card.id == card.id {
+        a.leave()
+        a.loaded = false
+        a.waiting = .None
+        a.shelf = Shelf.empty()
+    }
+    a.problem = ""
+    a.library.drop_book(card) catch { std.sys.IoError { .. } => a.problem = "The book could not be removed completely." }
+    a.go_home()
 }
 
 /// Stops reading and speaking, keeping the place.
@@ -138,8 +222,15 @@ fn App.close(move a: App) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
     Vec.drain_with(move helpers) { move child => std.sys.IoChild.abort(child) }
 }
 
-fn App.keep_place(a: App) needs { std.sys.Fs } {
-    a.library.keep_place(a.shelf.script, Place { first: a.shelf.script.first, piece: a.piece })
+fn App.keep_place(mut a: App) needs { std.sys.Fs } {
+    a.shelf.card.first = a.shelf.script.first
+    a.shelf.card.reader = a.library.reader
+    a.shelf.card.piece = a.piece
+    a.shelf.card.pieces = a.pieces.len()
+    a.shelf.card.spoken = a.spoken
+    a.shelf.card.runs = a.runs.len()
+    a.kept = a.clock
+    a.library.keep_card(a.shelf.card) catch { std.sys.IoError { .. } => a.note = "Your place could not be saved." }
 }
 
 fn App.busy(a: App, what: Errand) -> bool {
@@ -164,6 +255,10 @@ fn App.stop(mut a: App, what: Errand) needs { std.sys.Process } {
 fn App.begin(mut a: App, piece: u64) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
     a.pieces = cut(a.shelf.script)
     a.runs = runs_of(a.shelf.script, a.pieces, a.library.reader.recipe())
+    a.library.note_sounds(a.shelf.card.id, a.runs)
+    let all = ""
+    for r in a.runs { all = "$all${r.key}" }
+    a.shelf.card.sound = book_id(all)
     a.ready = Vec.filled(a.runs.len(), false)
     a.spoken = 0
     a.begun = true
@@ -214,7 +309,7 @@ fn App.jump(mut a: App, piece: u64) needs { QueuePlayer, std.sys.Fs, std.sys.Pro
 
 fn App.speak(mut a: App, from: u64) needs { std.sys.Process } {
     a.stop(.Speak)
-    let child = a.library.speak(a.shelf.path, a.shelf.script.first, from) catch {
+    let child = a.library.speak(a.library.book(a.shelf.card), a.shelf.script.first, from) catch {
         std.sys.IoError { .. } => {
             a.note = "The voice could not be started."
             return
@@ -286,24 +381,36 @@ fn App.change_voice(mut a: App) needs { QueuePlayer, std.sys.Fs, std.sys.Process
     }
 }
 
-fn App.export(mut a: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    let name = std.text.replace(a.shelf.title, "/", "-")
-    let stem = "${std.sys.Env.var("HOME") ?? "/tmp"}/Downloads/$name"
-    let to = "$stem.m4b"
-    let copy: u64 = 2
-    while std.sys.Fs.exists(to) ?? false {
-        to = "$stem $copy.m4b"
-        copy += 1
-    }
-    let child = a.library.export(a.shelf.path, a.shelf.script.first, to) catch {
-        std.sys.IoError { .. } => {
-            a.note = "The audiobook could not be saved."
+/// Shows a finished audiobook in Finder, saving it first unless that is already done.
+fn App.show_audio(mut a: App, card: Card) needs { std.sys.Fs, std.sys.Process } {
+    if a.busy(.Export) { return }
+    try {
+        if card.saved != "" && card.saved_sound == card.sound && std.sys.Fs.exists(card.saved)? {
+            a.helpers.push(a.library.reveal(card.saved)?)
+            a.errands.push(.Show)
             return
         }
-    }
-    a.note = "Saving the audiobook\u{2026}"
+        let to = a.library.audiobook_path(card)?
+        a.helpers.push(a.library.export(card.reader, a.library.book(card), card.first, to)?)
+        a.errands.push(.Export)
+        a.note = "Saving the audiobook\u{2026}"
+        a.saving = Saving { id: card.id.clone(), to, sound: card.sound.clone() }
+    } catch { std.sys.IoError { .. } => a.note = "The audiobook could not be saved." }
+}
+
+fn App.saved(mut a: App) needs { std.sys.Fs, std.sys.Process } {
+    a.note = "Saved in Music, in the Bloodbook folder."
+    let open = a.loaded && a.shelf.card.id == a.saving.id
+    let found: Option<Card> = if open { .Some(a.shelf.card.clone()) } else { a.library.card(a.saving.id) }
+    let .Some(card) = found else { return }
+    card.saved = a.saving.to.clone()
+    card.saved_sound = a.saving.sound.clone()
+    a.library.keep_card(card) catch { std.sys.IoError { .. } => () }
+    let child = a.library.reveal(card.saved) catch { std.sys.IoError { .. } => return }
     a.helpers.push(child)
-    a.errands.push(.Export)
+    a.errands.push(.Show)
+    if open { a.shelf.card = card }
+    a.cards = a.library.cards()
 }
 
 /// Follows the player and the helpers. Runs whether or not the window can be seen.
@@ -321,13 +428,15 @@ fn App.tick(mut a: App) needs { QueuePlayer, PdfKit, std.sys.Fs, std.sys.Process
         let fine = exit is .Code { code } && code == 0
         match what {
             .Speak => if !fine { a.note = a.library.complaint() }
-            .Export => a.note = if fine { "Saved to Downloads." } else { a.library.complaint() }
+            .Export => if fine { a.saved() } else { a.note = a.library.complaint() }
+            .Show => ()
             .Voice => a.end_fetch(match exit { .Code { code } => code, _ => 0 })
         }
     }
     if a.fetching is .Some(_) && !a.busy(.Voice) && a.clock >= a.again { a.start_fetch() }
     if !a.begun { return }
     for _ in 0..24 { a.look() }
+    if a.spoken != a.shelf.card.spoken && (a.spoken == a.runs.len() || a.clock > a.kept + 2.0) { a.keep_place() }
     if !a.player.tick(a.runs, a.library.audio()) { a.note = "No sound. Check the output device." }
     if a.player.run >= a.runs.len() {
         a.player.set_playing(false)
@@ -371,93 +480,168 @@ fn App.line(a: App) -> u64 {
     if a.begun && a.piece < a.pieces.len() { a.pieces[a.piece].line } else { a.shelf.script.first }
 }
 
-/// Eases the list so the line being read stays in its upper third.
-fn App.follow(mut a: App, height: f32) {
+/// The bytes where paragraph `i` breaks into lines.
+fn App.wrapped(mut a: App, i: u64) -> Vec<u64> needs { bloodkit.Mac, bloodkit.CoreText, bloodkit.LineText } {
+    if a.breaks.lookup(i) is .Some(b) { return b.clone() }
+    let s = a.shelf.script.line_text(i)
+    let b = bloodkit.wrap(s, 14.0, a.shelf.script.lines[i].role == .Chapter, a.measure.to_f64()) catch { bloodkit.Broken { .. } => [s.len()] }
+    a.breaks.insert(i, b.clone())
+    b
+}
+
+fn App.tall(mut a: App, i: u64) -> f32 needs { bloodkit.Mac, bloodkit.CoreText, bloodkit.LineText } { a.wrapped(i).len().to_f32() * LEAD + AIR }
+
+/// The part of paragraph `i` being read, as its first line and the line after its last.
+fn App.spot(mut a: App, i: u64) -> (u64, u64) needs { bloodkit.Mac, bloodkit.CoreText, bloodkit.LineText } {
+    let b = a.wrapped(i)
+    if !a.begun || a.piece >= a.pieces.len() { return (0, b.len()) }
+    let p = a.pieces[a.piece]
+    let start = a.shelf.script.lines[i].start
+    let from: u64 = 0
+    while from + 1 < b.len() && start + b[from] <= p.start { from += 1 }
+    let to = from + 1
+    while to < b.len() && start + b[to - 1] < p.end { to += 1 }
+    (from, to)
+}
+
+/// Eases the list so the words being read stay in its upper third.
+fn App.follow(mut a: App, height: f32) needs { bloodkit.Mac, bloodkit.CoreText, bloodkit.LineText } {
     if !a.begun || a.clock < a.calm { return }
-    let want = std.num.max(a.line().to_f32() * ROW - (height - LIST_TOP - BAR) * 0.3, 0.0)
-    let gap = want - (a.top.to_f32() * ROW + a.slide)
+    let line = a.line()
+    let (from, _) = a.spot(line)
+    let want = from.to_f32() * LEAD - (height - LIST_TOP - BAR) * 0.3
+    if line > a.top + 40 || line + 40 < a.top {
+        a.top = line
+        a.slide = 0.0
+        a.scroll(0.0 - want, height)
+        return
+    }
+    let gap = want - a.slide
+    for i in a.top..line { gap += a.tall(i) }
+    for i in line..a.top { gap -= a.tall(i) }
     if gap > -1.0 && gap < 1.0 { return }
-    let step = if gap > 1500.0 || gap < -1500.0 { gap } else { gap * 0.12 }
-    a.scroll(0.0 - step, height)
+    a.scroll(0.0 - gap * 0.12, height)
 }
 
 /// Moves the list by `by` points, keeping its last page in view.
-fn App.scroll(mut a: App, by: f32, height: f32) {
-    let shown = std.num.max((height - LIST_TOP - BAR) / ROW, 1.0).to_u64()
-    let last = a.shelf.script.lines.len().saturating_sub(shown).to_f64() * ROW.to_f64()
-    let at = a.top.to_f64() * ROW.to_f64() + a.slide.to_f64() - by.to_f64()
-    let held = std.num.min(std.num.max(at, 0.0), last)
-    a.top = (held / ROW.to_f64()).to_u64()
-    a.slide = (held - a.top.to_f64() * ROW.to_f64()).to_f32()
+fn App.scroll(mut a: App, by: f32, height: f32) needs { bloodkit.Mac, bloodkit.CoreText, bloodkit.LineText } {
+    let n = a.shelf.script.lines.len()
+    if n == 0 { return }
+    a.slide -= by
+    while a.slide < 0.0 && a.top > 0 {
+        a.top -= 1
+        a.slide += a.tall(a.top)
+    }
+    if a.slide < 0.0 { a.slide = 0.0 }
+    while a.top + 1 < n && a.slide >= a.tall(a.top) {
+        a.slide -= a.tall(a.top)
+        a.top += 1
+    }
+    let room = height - LIST_TOP - BAR
+    let below = 0.0 - a.slide
+    for i in a.top..n {
+        below += a.tall(i)
+        if below >= room { return }
+    }
+    // The end is in view: go back until it fills the page.
+    a.slide -= room - below
+    while a.slide < 0.0 && a.top > 0 {
+        a.top -= 1
+        a.slide += a.tall(a.top)
+    }
+    if a.slide < 0.0 { a.slide = 0.0 }
 }
 
 fn solid(x: f32, y: f32, w: f32, h: f32, radius: f32, ink: bloodkit.Ink) -> bloodkit.Quad {
     bloodkit.Quad { x, y, w, h, radius, ink, kind: bloodkit.SOLID }
 }
 
-/// `s` cut to about `most` letters at a space.
-fn shorten(s: str, most: u64) -> str {
-    if s.len() <= most { return s.clone() }
-    let at = most
+/// `s`, or as much of it as fits `width`.
+fn fitted(s: str, size: f64, strong: bool, width: f32) -> str needs { bloodkit.Mac, bloodkit.CoreText, bloodkit.LineText } fails { bloodkit.Broken } {
+    if bloodkit.wrap(s, size, strong, width.to_f64())?.len() < 2 { return s.clone() }
     let bytes: [u8] = s
-    while at > 0 && bytes[at] != ' ' { at -= 1 }
-    if at == 0 {
-        at = most
-        while !std.text.is_char_boundary(s, at) { at -= 1 }
-    }
-    "${std.text.from_utf8_lossy(bytes[0..at])}\u{2026}"
+    let end = bloodkit.wrap(s, size, strong, width.to_f64() - 16.0)?[0]
+    "${std.text.trim(std.text.from_utf8_lossy(bytes[0..end]))}\u{2026}"
 }
 
+fn length_of(minutes: u64) -> str {
+    let hours = minutes / 60
+    if hours > 0 { "about $hours h ${minutes % 60} min" } else { "about $minutes min" }
+}
+
+fn percent(part: u64, all: u64) -> str { std.text.fmt_f64_fixed(part.to_f64() * 100.0 / std.num.max(all, 1).to_f64(), 1) }
+
 fn App.draw(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
-    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, QueuePlayer, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bloodkit.Broken } {
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, PdfKit, QueuePlayer, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { bloodkit.Broken } {
     a.quads.clear()
-    if a.loaded {
-        let _ = gpu.write(mut a.quads, shorten(a.shelf.title, ((f.width - 2.0 * LEFT - 180.0) / 14.0).to_u64()), 26.0, true, LEFT, 78.0, INK)?
-        let hours = a.shelf.minutes / 60
-        let length = if hours > 0 { "about $hours h ${a.shelf.minutes % 60} min" } else { "about ${a.shelf.minutes} min" }
-        let by = if a.shelf.author == "" { length } else { "${a.shelf.author}  \u{b7}  $length" }
-        let _ = gpu.write(mut a.quads, by, 13.0, false, LEFT, 102.0, QUIET)?
+    if a.loaded && !a.home {
+        let _ = gpu.write(mut a.quads, fitted(a.shelf.card.title, 26.0, true, f.width - 2.0 * LEFT - 284.0)?, 26.0, true, LEFT, 78.0, INK)?
+        let length = length_of(a.shelf.card.minutes)
+        let by = if a.shelf.card.author == "" { length } else { "${a.shelf.card.author}  \u{b7}  $length" }
+        let _ = gpu.write(mut a.quads, fitted(by, 13.0, false, f.width - 2.0 * LEFT - 284.0)?, 13.0, false, LEFT, 102.0, QUIET)?
         let _ = gpu.write(mut a.quads, if a.begun { "Click a line to jump there." } else { "Reading starts at the marked line. Click another line to start there." }, 12.0, false, LEFT, 134.0, QUIET)?
         {
             let name = match a.library.reader { .Fast => "Voice: Fast", .Rich => "Voice: Rich, slower" }
             if a.fetching is .Some(r) && r != a.library.reader {
-                let _ = gpu.write(mut a.quads, "${if r == .Fast { "Fast" } else { "Rich" }} voice: ${a.library.fetched(r) * 100 / r.bytes()}% downloaded", 12.0, false, f.width - LEFT + 14.0 - 156.0, 108.0, QUIET)?
+                let said = "${if r == .Fast { "Fast" } else { "Rich" }} voice: ${a.library.fetched(r) * 100 / r.bytes()}% downloaded"
+                let wide = gpu.line(said, 12.0, false)?.advance / gpu.atlas.scale
+                let _ = gpu.write(mut a.quads, said, 12.0, false, f.width - LEFT + 14.0 - 85.0 - wide * 0.5, 108.0, QUIET)?
             }
             if button(mut gpu, mut a.quads, f, clicked, name, f.width - LEFT + 14.0 - 170.0, 56.0, 170.0, false)? { a.change_voice() }
+            if button(mut gpu, mut a.quads, f, clicked, "Library", f.width - LEFT + 14.0 - 274.0, 56.0, 94.0, false)? {
+                a.go_home()
+                return
+            }
         }
         let y = LIST_TOP - a.slide
         let i = a.top
         let marked = a.line()
-        while i < a.shelf.script.lines.len() && y < f.height - BAR - ROW * 0.5 {
-            // The header has no backing, so a row sliding under it is left out.
-            if y < LIST_TOP - ROW * 0.5 {
-                y += ROW
-                i += 1
-                continue
-            }
-            let hot = f.cursor_y >= y && f.cursor_y < y + ROW && f.cursor_y < f.height - BAR && f.cursor_x >= 0.0 && f.cursor_x <= f.width
+        let floor = f.height - BAR
+        while i < a.shelf.script.lines.len() && y < floor {
+            let b = a.wrapped(i)
+            let tall = a.tall(i)
+            // The header and the bar have no backing, so what slides under them is left out.
+            let high = std.num.max(y, LIST_TOP)
+            let low = std.num.min(y + tall, floor)
+            let hot = f.cursor_y >= high && f.cursor_y < low && f.cursor_x >= 0.0 && f.cursor_x <= f.width
             if hot && clicked && !a.begun {
                 a.shelf.script.first = i
                 a.waiting = .None
             }
             if hot && clicked && a.begun && i >= a.shelf.script.first {
+                // The words under the pointer, not only their paragraph.
+                let row = std.num.min(((f.cursor_y - y - AIR * 0.5) / LEAD).to_u64(), b.len() - 1)
+                let from = a.shelf.script.lines[i].start + (if row == 0 { 0 } else { b[row - 1] })
                 for k in 0..a.pieces.len() {
-                    if a.pieces[k].line >= i {
+                    if a.pieces[k].line > i || (a.pieces[k].line == i && a.pieces[k].end > from) {
                         a.jump(k)
                         break
                     }
                 }
             }
-            if hot { a.quads.push(solid(LEFT - 14.0, y, f.width - 2.0 * LEFT + 28.0, ROW, 8.0, FAINT)) }
-            if i == marked { a.quads.push(solid(LEFT - 14.0, y + 7.0, 3.0, ROW - 14.0, 1.5, EMBER)) }
+            if hot && low > high { a.quads.push(solid(LEFT - 14.0, high, f.width - 2.0 * LEFT + 28.0, low - high, 8.0, FAINT)) }
+            let (first, last): (u64, u64) = if i == marked { a.spot(i) } else { (0, 0) }
             let heads = a.shelf.script.lines[i].role == .Chapter
-            let fit = ((f.width - 2.0 * LEFT) / 7.0).to_u64()
             let ink = if i < a.shelf.script.first { QUIET } else { INK }
-            let _ = gpu.write(mut a.quads, shorten(a.shelf.script.line_text(i), fit), 14.0, heads, LEFT, y + 22.0, ink)?
-            y += ROW
+            let s = a.shelf.script.line_text(i)
+            let bytes: [u8] = s
+            let from: u64 = 0
+            for k in 0..b.len() {
+                let at = y + AIR * 0.5 + k.to_f32() * LEAD
+                if at >= LIST_TOP - 4.0 && at + LEAD <= floor + 4.0 {
+                    if k >= first && k < last { a.quads.push(solid(LEFT - 14.0, at, 3.0, LEAD, 1.5, EMBER)) }
+                    let _ = gpu.write(mut a.quads, std.text.trim(std.text.from_utf8_lossy(bytes[from..b[k]])), 14.0, heads, LEFT, at + 15.5, ink)?
+                }
+                from = b[k]
+            }
+            y += tall
             i += 1
         }
         a.draw_bar(mut gpu, f, clicked)?
+        return
+    }
+    if a.cards.len() > 0 {
+        a.draw_library(mut gpu, f, clicked)?
         return
     }
     let w: f32 = 440.0
@@ -469,7 +653,91 @@ fn App.draw(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
     centre(mut gpu, mut a.quads, "EPUB, MOBI, PDF, HTML or text", 13.0, false, f.width, y + 124.0, QUIET)?
     if a.problem != "" { centre(mut gpu, mut a.quads, a.problem, 13.0, false, f.width, y + h + 36.0, EMBER)? }
     if a.has_voice { return }
-    a.draw_voice(mut gpu, f, clicked, (f.width - 540.0) * 0.5, y + h + 64.0, 540.0)?
+    // The progress bar starts 14 points into its strip.
+    let wide = if a.fetching is .Some(_) { 554.0 } else { 188.0 + gpu.line(a.offer(), 13.0, false)?.advance / gpu.atlas.scale }
+    a.draw_voice(mut gpu, f, clicked, (f.width - wide) * 0.5, y + h + 64.0, 540.0)?
+}
+
+/// One book in the library, and the space under it.
+const SHELF: f32 = 76.0
+const GAP: f32 = 8.0
+const SHELVES_TOP: f32 = 124.0
+
+fn App.draw_library(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, PdfKit, QueuePlayer, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { bloodkit.Broken } {
+    let bar = a.begun || !a.has_voice
+    let _ = gpu.write(mut a.quads, "Library", 26.0, true, LEFT, 78.0, INK)?
+    let said = if f.pull > 0.0 {
+        "Let go to add this book."
+    } else if a.problem != "" {
+        a.problem.clone()
+    } else if a.note != "" && !bar {
+        a.note.clone()
+    } else {
+        "Drop an EPUB, MOBI, PDF, HTML or text book anywhere to add it."
+    }
+    let _ = gpu.write(mut a.quads, said, 13.0, false, LEFT, 102.0, if f.pull > 0.0 || a.problem != "" { EMBER } else { QUIET })?
+    let floor = if bar { f.height - BAR } else { f.height }
+    let all = a.cards.len().to_f32() * (SHELF + GAP) + 16.0
+    a.down = std.num.max(0.0, std.num.min(a.down, all - (floor - SHELVES_TOP)))
+    let left = LEFT - 14.0
+    let right = f.width - left
+    let picked: Option<u64> = .None
+    let removed: Option<u64> = .None
+    for i in 0..a.cards.len() {
+        let y = SHELVES_TOP + i.to_f32() * (SHELF + GAP) - a.down
+        // Nothing hides what slides under the header, so a row shows once most of it fits.
+        if y < SHELVES_TOP - 12.0 || y + SHELF > floor + 12.0 { continue }
+        let c = if a.loaded && a.shelf.card.id == a.cards[i].id { a.shelf.card.clone() } else { a.cards[i].clone() }
+        let inside = f.cursor_x >= left && f.cursor_x < right && f.cursor_y >= y && f.cursor_y < y + SHELF
+        a.quads.push(solid(left, y, right - left, SHELF, 14.0, bloodkit.Ink { a: if inside { 0.13 } else { 0.07 }, ..INK }))
+        let asking = a.leaving == c.id
+        let edge = right - 14.0
+        let taken = false
+        if asking {
+            // "Keep" takes the place of the first "Remove", so a double click deletes nothing.
+            if button(mut gpu, mut a.quads, f, clicked, "Keep", edge - 90.0, y + 20.0, 90.0, false)? { a.leaving = "" }
+            if button(mut gpu, mut a.quads, f, clicked, "Remove", edge - 188.0, y + 20.0, 90.0, true)? { removed = .Some(i) }
+            taken = true
+            edge -= 188.0
+        } else {
+            if button(mut gpu, mut a.quads, f, clicked, "Remove", edge - 90.0, y + 20.0, 90.0, false)? {
+                a.leaving = c.id.clone()
+                taken = true
+            }
+            edge -= 90.0
+            if c.made() {
+                if button(mut gpu, mut a.quads, f, clicked, "Show in Finder", edge - 142.0, y + 20.0, 134.0, false)? {
+                    a.show_audio(c)
+                    taken = true
+                }
+                edge -= 142.0
+            }
+        }
+        if inside && clicked && !taken { picked = .Some(i) }
+        let room = edge - LEFT - 14.0
+        let _ = gpu.write(mut a.quads, fitted(c.title, 16.0, true, room)?, 16.0, true, LEFT + 4.0, y + 27.0, INK)?
+        let by = if c.author == "" { length_of(c.minutes) } else { "${c.author}  \u{b7}  ${length_of(c.minutes)}" }
+        let _ = gpu.write(mut a.quads, fitted(if asking { "Remove this book and its audio?" } else { by }, 13.0, false, room)?, 13.0, false, LEFT + 4.0, y + 46.0, if asking { INK } else { QUIET })?
+        let audio = if c.made() { "All audio is ready" } else { "${c.spoken * 100 / std.num.max(c.runs, 1)}% of the audio is ready" }
+        let far = if asking { "The library's copy and all audio files are deleted." } else if c.pieces == 0 { "Not started" } else { "${percent(c.piece, c.pieces)}% read  \u{b7}  $audio" }
+        let _ = gpu.write(mut a.quads, fitted(far, 12.0, false, room)?, 12.0, false, LEFT + 4.0, y + 64.0, QUIET)?
+    }
+    if bar { a.draw_bar(mut gpu, f, clicked)? }
+    if picked is .Some(i) { a.resume(a.cards[i].clone()) }
+    if removed is .Some(i) { a.remove(a.cards[i].clone()) }
+}
+
+fn App.offer(a: App) -> str needs { std.sys.Fs } {
+    let r = a.library.reader
+    let got = a.library.fetched(r)
+    if a.note != "" {
+        a.note.clone()
+    } else if got > 0 {
+        "${got / 1000000} of ${r.bytes() / 1000000} MB is already here."
+    } else {
+        "${r.bytes() / 1000000} MB, once. After that everything works offline."
+    }
 }
 
 /// A button `w` wide. True when it was clicked.
@@ -492,8 +760,7 @@ fn App.draw_voice(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked:
     let so_far = "${got / 1000000} of ${all / 1000000} MB"
     if !(a.fetching is .Some(now) && now == r) {
         if button(mut gpu, mut a.quads, f, clicked, if got > 0 { "Resume download" } else { "Download the voice" }, x, y, 170.0, true)? { a.fetch() }
-        let said = if a.note != "" { a.note.clone() } else if got > 0 { "$so_far is already here." } else { "${all / 1000000} MB, once. After that everything works offline." }
-        let _ = gpu.write(mut a.quads, said, 13.0, false, x + 188.0, y + 23.0, QUIET)?
+        let _ = gpu.write(mut a.quads, a.offer(), 13.0, false, x + 188.0, y + 23.0, QUIET)?
         return
     }
     let part = got.to_f32() / all.to_f32()
@@ -522,7 +789,7 @@ fn time_left(seconds: f32) -> str {
 }
 
 fn App.draw_bar(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
-    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, QueuePlayer, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bloodkit.Broken } {
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, QueuePlayer, std.sys.Fs, std.sys.Process } fails { bloodkit.Broken } {
     let top = f.height - BAR
     a.quads.push(solid(0.0, top, f.width, 1.0, 0.0, FAINT))
     let row = top + 28.0
@@ -546,25 +813,30 @@ fn App.draw_bar(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: b
     }
     if button(mut gpu, mut a.quads, f, clicked, "\u{2212}15 s", left + 92.0, row, 70.0, false)? { a.skip(-15.0) }
     let right = f.width - left
-    if button(mut gpu, mut a.quads, f, clicked, "Change start", right - 118.0, row, 118.0, false)? {
-        a.leave()
-        return
+    let spare = right
+    if !a.home {
+        if button(mut gpu, mut a.quads, f, clicked, "Change start", right - 118.0, row, 118.0, false)? {
+            a.leave()
+            return
+        }
+        spare -= 126.0
     }
-    let percent = std.text.fmt_f64_fixed(a.piece.to_f64() * 100.0 / std.num.max(a.pieces.len(), 1).to_f64(), 1)
     let made = a.spoken == a.runs.len()
-    if made {
-        if button(mut gpu, mut a.quads, f, clicked && !a.busy(.Export), "Save M4B", right - 222.0, row, 96.0, false)? { a.export() }
+    if made && !a.home {
+        if button(mut gpu, mut a.quads, f, clicked && !a.busy(.Export), "Show in Finder", spare - 134.0, row, 134.0, false)? { a.show_audio(a.shelf.card.clone()) }
+        spare -= 142.0
     }
     let speed = "${std.text.fmt_f64_fixed(a.player.rate.to_f64(), 2)}\u{d7}"
-    if button(mut gpu, mut a.quads, f, clicked, speed, right - (if made { 298.0 } else { 194.0 }), row, 68.0, false)? {
+    if button(mut gpu, mut a.quads, f, clicked, speed, spare - 68.0, row, 68.0, false)? {
         a.speed = (a.speed + 1) % 6
         a.player.set_rate(SPEEDS[a.speed])
     }
-    let state = if a.player.waiting() && a.player.playing { "Speaking this part\u{2026}" } else { "$percent% read" }
-    let _ = gpu.write(mut a.quads, state, 13.0, false, said, top + 43.0, INK)?
+    let room = spare - 84.0 - said
+    let state = if a.home { a.shelf.card.title.clone() } else if a.player.waiting() && a.player.playing { "Speaking this part\u{2026}" } else { "${percent(a.piece, a.pieces.len())}% read" }
+    let _ = gpu.write(mut a.quads, fitted(state, 13.0, false, room)?, 13.0, false, said, top + 43.0, INK)?
     let share = a.spoken * 100 / std.num.max(a.runs.len(), 1)
     let under = if a.note != "" { a.note.clone() } else if made { "All audio is ready" } else { "$share% of the audio is ready" }
-    let _ = gpu.write(mut a.quads, shorten(under, 40), 12.0, false, said, top + 60.0, QUIET)?
+    let _ = gpu.write(mut a.quads, fitted(under, 12.0, false, room)?, 12.0, false, said, top + 60.0, QUIET)?
     // Along the top edge: what is spoken, then how far the reading is.
     let steps: u64 = 100
     let from: u64 = 0
@@ -599,7 +871,7 @@ pub fn show(path: str, limit: Option<u64>) -> u8
         defer bloodkit.Gpu.close(gpu)
         let library = Library.open()?
         let has_voice = library.has_voice()
-        let app = App { shelf: Shelf.empty(), quads: Vec.with_capacity(bloodkit.QUADS), library, player: Player.new(), has_voice }
+        let app = App { shelf: Shelf.empty(), cards: library.cards(), quads: Vec.with_capacity(bloodkit.QUADS), library, player: Player.new(), has_voice }
         defer App.close(app)
         if path != "" { app.open(path) }
         let opened = std.perf.now_ns()
@@ -613,10 +885,21 @@ pub fn show(path: str, limit: Option<u64>) -> u8
             let clicked = g.touch.clicks > 0 && mouse != .Away
             if app.begun && g.touch.spaces % 2 == 1 { app.player.set_playing(!app.player.playing) }
             if g.touch.scroll != 0.0 { app.calm = app.clock + 6.0 }
-            app.scroll(g.touch.scroll, frame.height)
-            app.follow(frame.height)
+            let measure = std.num.min(frame.width - 2.0 * LEFT, WIDEST)
+            if measure != app.measure {
+                app.measure = measure
+                app.breaks.clear()
+            }
+            if app.home {
+                app.down -= g.touch.scroll
+            } else {
+                app.scroll(g.touch.scroll, frame.height)
+                app.follow(frame.height)
+            }
             let f = bloodkit.Frame { pull: if over { 1.0 } else { 0.0 }, ..frame }
+            let before = g.lines.wiped
             app.draw(mut g, f, clicked) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("bloodbook: $why") }
+            if g.lines.wiped != before { app.draw(mut g, f, false) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("bloodbook: $why") } }
             g.draw(f, app.quads) { _encoder, _slot => () }
         }?
         code

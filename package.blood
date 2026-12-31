@@ -30,7 +30,7 @@ Package {
             "CTFontGetAdvancesForGlyphs", "CTFontDrawGlyphs", "CGColorSpaceCreateDeviceGray", "CGBitmapContextCreate",
             "CGBitmapContextGetData", "CGContextSetGrayFillColor", "CFRelease",
             "NSMutableDictionary", "NSNumber", "numberWithBool:", "setObject:forKey:", "CFAttributedStringCreate",
-            "CTLineCreateWithAttributedString", "CTLineGetTypographicBounds", "CTLineDraw", "CGContextSetTextPosition",
+            "CTLineCreateWithAttributedString", "CTTypesetterCreateWithAttributedString", "CTTypesetterSuggestLineBreak", "CTLineGetTypographicBounds", "CTLineDraw", "CGContextSetTextPosition",
             // File drops
             "NSArray", "NSURL", "arrayWithObject:", "registerForDraggedTypes:", "draggingPasteboard", "stringForType:",
             "URLWithString:", "path", "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod",

@@ -1,0 +1,55 @@
+/// Compressed audio files, written with the system's encoder.
+namespace bloodbook
+
+pub shareable extern service AudioFile {
+    fn create(url: bloodkit.Obj, kind: u32, format: Format, layout: u64, flags: u32, mut file: u64) -> i32 = "ExtAudioFileCreateWithURL"
+    fn describe(file: u64, what: u32, size: u32, format: Format) -> i32 = "ExtAudioFileSetProperty"
+    fn write(file: u64, frames: u32, sound: Buffers) -> i32 = "ExtAudioFileWrite"
+    fn finish(file: u64) -> i32 = "ExtAudioFileDispose"
+}
+
+/// Matches `AudioStreamBasicDescription`.
+@repr(C)
+pub struct Format {
+    rate: f64
+    id: u32
+    flags: u32 = 0
+    packet_bytes: u32 = 0
+    packet_frames: u32
+    frame_bytes: u32 = 0
+    channels: u32 = 1
+    bits: u32 = 0
+    reserved: u32 = 0
+}
+
+/// Matches an `AudioBufferList` of one buffer.
+@repr(C)
+pub struct Buffers {
+    count: u32 = 1
+    gap: u32 = 0
+    channels: u32 = 1
+    bytes: u32
+    data: u64
+}
+
+const ADTS: u32 = 0x61647473
+const AAC: u32 = 0x61616320
+const LINEAR: u32 = 0x6C70636D
+const CLIENT_FORMAT: u32 = 0x63666D74
+const REPLACE: u32 = 1
+
+/// Writes mono samples at `RATE` to `path` as AAC frames that can be joined end to end.
+pub fn write_aac(path: str, mut pcm: Vec<f32>) needs { AudioFile, PdfKit, Speech } fails { Mute } {
+    let pool = PdfKit.push()
+    defer PdfKit.pop(pool)
+    let url = provide { std.mem.Arena } { PdfKit.file(PdfKit.url_class(), PdfKit.string(PdfKit.string_class(), c_text(path)?)) }
+    let file: u64 = 0
+    let made = AudioFile.create(url, ADTS, Format { rate: RATE.to_f64(), id: AAC, packet_frames: 1024 }, 0, REPLACE, mut file)
+    if made != 0 { fail Mute { why: "The audio file can't be created (error $made)." } }
+    let plain = Format { rate: RATE.to_f64(), id: LINEAR, flags: 9, packet_bytes: 4, packet_frames: 1, frame_bytes: 4, bits: 32 }
+    let set = AudioFile.describe(file, CLIENT_FORMAT, 40, plain)
+    let at = Speech.address(mut pcm, 0, 0)
+    let wrote = if set == 0 { AudioFile.write(file, pcm.len().to_u32(), Buffers { bytes: (pcm.len() * 4).to_u32(), data: at }) } else { set }
+    let closed = AudioFile.finish(file)
+    if wrote != 0 || closed != 0 { fail Mute { why: "The audio can't be saved (error $wrote, $closed)." } }
+}

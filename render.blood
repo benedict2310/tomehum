@@ -1,0 +1,83 @@
+/// Speaks a book into small audio files on every core. A file's name comes from its words
+/// and voice, so finished ones are found again after quitting or moving the start.
+namespace bloodbook
+
+/// Pieces in one file: about half a minute, so the first is ready quickly.
+const RUN: u64 = 4
+
+pub struct Run {
+    pub first: u64
+    pub end: u64
+    pub key: str
+}
+
+/// Groups pieces into files. A chapter always starts a new one, so moving the start
+/// only changes files up to the next chapter.
+pub fn runs_of(script: Script, pieces: Vec<Piece>, voice: str) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let first: u64 = 0
+    while first < pieces.len() {
+        let end = first + 1
+        while end < pieces.len() && end - first < RUN {
+            let p = pieces[end]
+            if p.line != pieces[end - 1].line && script.lines[p.line].role == .Chapter { break }
+            end += 1
+        }
+        let h = std.hash.Blake3.new()
+        h.update(voice)
+        for i in first..end {
+            let p = pieces[i]
+            h.update([0, match p.rest { .Sentence => 1, .Paragraph => 2, .Chapter => 3 }])
+            h.update(script.text.view_range(p.start, p.end))
+        }
+        let digest = h.finish()
+        let key = ""
+        for i in 0..16 { std.text.push_hex_u64(mut key, digest[i].to_u64(), 2) }
+        out.push(Run { first, end, key })
+        first = end
+    }
+    out
+}
+
+pub fn audio_path(folder: str, run: Run) -> str { "$folder/${run.key}.aac" }
+
+fn speak_run(loaded: Voice, script: Script, pieces: Vec<Piece>, run: Run, folder: str) -> f64 needs { Speech, AudioFile, PdfKit, std.sys.Fs } fails { Mute, std.sys.IoError } {
+    let to = audio_path(folder, run)
+    if std.sys.Fs.exists(to)? { return 0.0 }
+    let voice = loaded.share()
+    defer Voice.close(voice)
+    let sound: Vec<f32> = []
+    for i in run.first..run.end {
+        let p = pieces[i]
+        let pcm = voice.speak(std.text.from_utf8_lossy(script.text.view_range(p.start, p.end)), 7)?
+        for x in pcm { sound.push(x) }
+        for _ in 0..rest_samples(p.rest) { sound.push(0.0) }
+    }
+    let seconds = sound.len().to_f64() / RATE.to_f64()
+    let part = "$to.part"
+    write_aac(part, mut sound)?
+    std.sys.Fs.rename(part, to)?
+    seconds
+}
+
+/// Speaks the runs `folder` still lacks, in order. Returns the seconds of audio made.
+pub fn render(loaded: Voice, script: Script, pieces: Vec<Piece>, runs: Vec<Run>, folder: str) -> f64
+    needs { Speech, AudioFile, PdfKit, std.sys.Fs, std.tasks.Tasks } fails { Mute } {
+    let made = std.tasks.par_map_dynamic(runs, 1) { run => render_one(loaded, script, pieces, run, folder) }
+    let total: f64 = 0.0
+    for m in made {
+        match m {
+            .Ok(s) => total += s
+            .Err(e) => fail Mute { why: e.why.clone() }
+        }
+    }
+    total
+}
+
+fn render_one(loaded: Voice, script: Script, pieces: Vec<Piece>, run: Run, folder: str) -> Result<f64, Mute> needs { Speech, AudioFile, PdfKit, std.sys.Fs } {
+    let s = speak_run(loaded, script, pieces, run, folder) catch {
+        Mute { why } => return .Err(Mute { why })
+        std.sys.IoError { .. } => return .Err(Mute { why: "The audio can't be saved. Is the disk full?" })
+    }
+    .Ok(s)
+}

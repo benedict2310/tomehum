@@ -132,3 +132,11 @@ test "text between two rules is not front matter" {
     let b = read_markdown("---\ntitle: Rain\ntags:\n- sea\nPublish date: 2020\nabout: |\n  Wet.\n---\nSun.\n")?
     assert b.title == "Rain" && b.blocks.len() == 1
 }
+
+test "raised digits are a power after a value and a note after a word" {
+    let b = Book.new(256)
+    read_markup(mut b, "<p>So <i>y</i><sup>2</sup><b>w</b><sup>T</sup><b>x</b> is 10<sup>12</sup> m<span class='gx_sup'>3</span>.</p><p>Rain fell<sup>12</sup> here.<span class='gx_sup'>3</span></p><div class='gx_footnote'><p>3. Ibid.</p></div>")?
+    assert b.block_text(0)? == "So y\u{b2}w\u{1d40}x is 10\u{b9}\u{b2} m\u{b3}."
+    assert b.block_text(1)? == "Rain fell here."
+    assert b.blocks.len() == 2
+}

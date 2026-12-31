@@ -183,12 +183,13 @@ fn scalar(b: [u8]) -> u32 {
     v
 }
 
-/// `s` without the raised digits at its end.
+/// `s` without the raised digits and T at its end.
 fn powered(s: [u8]) -> [u8] {
     let n = s.len()
     loop {
         if n > 1 && s[n - 2] == 0xC2 && (s[n - 1] == 0xB9 || s[n - 1] == 0xB2 || s[n - 1] == 0xB3) { n -= 2 }
         else if n > 2 && s[n - 3] == 0xE2 && s[n - 2] == 0x81 && s[n - 1] >= 0xB0 && s[n - 1] <= 0xB9 { n -= 3 }
+        else if n > 2 && s[n - 3] == 0xE1 && s[n - 2] == 0xB5 && s[n - 1] == 0x80 { n -= 3 }
         else { return s[0..n] }
     }
 }
@@ -210,7 +211,7 @@ fn compares(raw: [u8], i: u64) -> bool {
     if !relates(raw, i, i + 1) || raw[i + 1] == '-' { return false }
     let spaced = raw[i + 1] == ' '
     if spaced != (raw[i - 1] == ' ') || (!spaced && std.text.is_ascii_alpha(raw[i + 1])) { return false }
-    for k in i.saturating_sub(40)..i { if raw[k] == '<' && raw[k + 1] != ' ' { return false } }
+    for k in i.saturating_sub(40)..i { if raw[k] == '<' && (raw[k + 1] == '/' || std.text.is_ascii_alpha(raw[k + 1])) { return false } }
     // A value is short. Between longer words the sign is an arrow or a quote.
     let a = if spaced { i - 1 } else { i }
     let from = a

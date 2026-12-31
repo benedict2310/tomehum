@@ -34,3 +34,8 @@ test "numerals that open a title are numbers" {
     says("\u{2014} II \u{2014}", true, "\u{2014} 2 \u{2014}")
     says("CHAPTER IV. The Quilt", true, "Chapter 4. The Quilt")
 }
+
+test "formulas are said in words" {
+    says("x\u{b2} + y\u{b3} \u{2264} 10\u{b9}\u{b2}", false, "x squared + y cubed is at most 10 to the power of 12")
+    says("w\u{1d40}x > 0", false, "w transpose x is greater than 0")
+}

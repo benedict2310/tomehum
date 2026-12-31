@@ -22,7 +22,8 @@ async function run(stores, mode, work) {
     const t = db.transaction(stores, mode);
     const ask = work(t);
     t.oncomplete = () => done(ask?.result);
-    t.onabort = t.onerror = () => fail(t.error);
+    // A failed request says why only once it has undone the transaction.
+    t.onabort = () => fail(t.error);
   });
 }
 

@@ -136,7 +136,7 @@ function addAll(files) {
     if (last && files.length === 1) await openBook(last);
     else await goHome();
     if (trouble) say(trouble, true);
-  });
+  }).catch((e) => say(e.message, true));
 }
 
 /** Says something above the library, or under the first screen's card. */

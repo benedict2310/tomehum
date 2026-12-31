@@ -29,7 +29,11 @@ pub fn openings(script: Script, pieces: Vec<Piece>, runs: Vec<Run>, title: str) 
         let n = out.len()
         // A long heading is told by its first words, "chapter 3" of "Chapter 3: In Which...".
         let words = low.split_whitespace()
-        let opens = names_chapter(low) || (low.len() > SHORT && names_chapter("${words[0]} ${words.get(1) ?? ""}"))
+        let second = (words.get(1) ?? "").trim_matches(".:,")
+        // "Book Collecting in..." is a title.
+        let counted = is_number(second) || is_roman(second) || second == "one" || second == "first"
+        for w in LATER { if second == w { counted = true } }
+        let opens = names_chapter(low) || (low.len() > SHORT && counted && names_chapter("${words[0]} $second"))
         let fresh = opens || is_number(low) || (starts_numbered(low) && !(n > 0 && is_number(out[n - 1].title)))
         if next == .Some(line) && !fresh && out[n - 1].title.len() + said.len() < MOST_NAME {
             out[n - 1].title = "${out[n - 1].title}${joint(out[n - 1].title)}$said"

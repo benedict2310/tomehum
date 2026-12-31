@@ -74,7 +74,14 @@ struct Saving {
 
 /// What a helper process is doing for the window.
 @derive(Copy, Eq)
-enum Errand { Speak, Export, Voice, Show }
+enum Errand { Speak, Export, Voice, Show, Cover }
+
+/// A book whose picture is on the GPU, the colour of its spine and when it was drawn last.
+struct Dressed {
+    id: str
+    spine: bloodkit.Ink
+    seen: u64
+}
 
 struct App {
     loaded: bool = false
@@ -89,6 +96,14 @@ struct App {
     leaving: str = ""
     saving: Saving = Saving {}
     feel: Feel = Feel {}
+    /// Books whose covers were looked for or have to be, by where the book is.
+    bare: Vec<(str, str)> = []
+    searched: Map<str, bool> = Map.new()
+    /// By slot on the GPU. `plain` books have no picture, and `wanted` ones were drawn without theirs.
+    dressed: Vec<Dressed> = []
+    plain: Map<str, bool> = Map.new()
+    wanted: Vec<str> = []
+    frame: u64 = 0
     /// Eased: 1 while a file hovers over the window, how loud the voice is, how much is read and downloaded.
     over: bool = false
     pull: f32 = 0.0
@@ -168,6 +183,14 @@ fn App.open(mut a: App, path: str) needs { PdfKit, QueuePlayer, std.sys.Fs, std.
         let data = std.sys.Fs.read(path)?
         let id = book_id(data)
         if a.library.card(id) is .Some(c) {
+            // The library's copy has no pictures next to it, but this file may.
+            if format_of(path, data) == "HTML" && a.library.lacks_cover(id) {
+                let _ = try std.sys.Fs.remove(a.library.cover(id))
+                let _ = a.searched.remove(id)
+                a.bare.push((id.clone(), path.clone()))
+                if a.loaded && a.shelf.card.id == id { a.shelf.card.saved_again() }
+                c.saved_again()
+            }
             a.resume(c)
             return
         }
@@ -195,6 +218,7 @@ fn App.open(mut a: App, path: str) needs { PdfKit, QueuePlayer, std.sys.Fs, std.
                 return
             }
         }
+        a.bare.push((card.id.clone(), path.clone()))
         a.enter(card, script)
     } catch {
         Unreadable { why } => {
@@ -278,6 +302,7 @@ fn App.remove(mut a: App, card: Card) needs { QueuePlayer, std.sys.Fs, std.sys.P
         a.shelf = Shelf.empty()
     }
     a.problem = ""
+    let _ = a.searched.remove(card.id)
     a.library.drop_book(card) catch { std.sys.IoError { .. } => a.problem = "The book could not be removed completely." }
     a.go_home()
 }
@@ -545,6 +570,67 @@ fn App.saved(mut a: App) needs { std.sys.Fs, std.sys.Process } {
     a.cards = a.library.cards()
 }
 
+/// Looks for the cover of one book at a time: those just added first, then those from before covers were kept.
+fn App.find_covers(mut a: App) needs { std.sys.Fs, std.sys.Process } {
+    if a.busy(.Cover) { return }
+    if a.bare.len() == 0 {
+        for c in a.cards { if !a.searched.contains_str(c.id) { a.bare.push((c.id.clone(), a.library.book(c))) } }
+    }
+    while a.bare.len() > 0 {
+        let (id, path) = a.bare.pop() catch { std.NotFound { .. } => return }
+        if a.searched.contains_str(id) { continue }
+        a.searched.insert(id.clone(), true)
+        if std.sys.Fs.exists(a.library.cover(id)) ?? true { continue }
+        let child = a.library.find_cover(id, path) catch { std.sys.IoError { .. } => return }
+        a.helpers.push(child)
+        a.errands.push(.Cover)
+        return
+    }
+}
+
+/// Puts the pictures on the GPU that the last frame lacked.
+fn App.dress(mut a: App, mut gpu: bloodkit.Gpu) needs { bloodkit.Metal, bloodkit.Pictures, std.sys.Fs } fails { bloodkit.Broken } {
+    a.frame += 1
+    while a.wanted.len() > 0 {
+        let id = a.wanted.pop() catch { std.NotFound { .. } => return }
+        if a.slot(id) is .Some(_) { continue }
+        let data = std.sys.Fs.read(a.library.cover(id)) catch { std.sys.IoError { .. } => [] }
+        a.plain.insert(id.clone(), true)
+        if data.len() == 0 { continue }
+        let slot = a.dressed.len()
+        if slot == bloodkit.COVERS {
+            slot = 0
+            for i in 1..a.dressed.len() { if a.dressed[i].seen < a.dressed[slot].seen { slot = i } }
+            // Frames in flight may still show the picture that goes.
+            if a.dressed[slot].seen + 4 > a.frame {
+                let _ = a.plain.remove(id)
+                return
+            }
+        }
+        let .Some(spine) = gpu.set_cover(slot, data)? else { continue }
+        let _ = a.plain.remove(id)
+        let now = Dressed { id, spine, seen: a.frame }
+        if slot == a.dressed.len() { a.dressed.push(now) } else { a.dressed[slot] = now }
+    }
+}
+
+fn App.slot(a: App, id: str) -> Option<u64> {
+    for i in 0..a.dressed.len() { if a.dressed[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// The book with its own cover, or a drawn one if it has none.
+fn App.volume(mut a: App, id: str, p: Pose) -> bloodkit.Quad {
+    let plain = volume(id, p)
+    let .Some(slot) = a.slot(id) else {
+        if !a.plain.contains_str(id) { a.wanted.push(id.clone()) }
+        return plain
+    }
+    a.dressed[slot].seen = a.frame
+    let shown = a.feel.touch("cover $id", true)
+    bloodkit.Quad { across: bloodkit.PICTURED + slot.to_f32() + 0.99 * shown, ink: a.dressed[slot].spine, ..plain }
+}
+
 /// Follows the player and the helpers. Runs whether or not the window can be seen.
 fn App.tick(mut a: App) needs { QueuePlayer, PdfKit, AudioFile, Speech, std.sys.Fs, std.sys.Process } {
     let i: u64 = 0
@@ -562,9 +648,11 @@ fn App.tick(mut a: App) needs { QueuePlayer, PdfKit, AudioFile, Speech, std.sys.
             .Speak => if !fine { a.note = a.library.complaint() }
             .Export => if fine { a.saved() } else { a.not_saved() }
             .Show => ()
+            .Cover => a.plain.clear()
             .Voice => a.end_fetch(match exit { .Code { code } => code, _ => 0 })
         }
     }
+    a.find_covers()
     if a.fetching is .Some(_) && !a.busy(.Voice) && a.clock >= a.again { a.start_fetch() }
     if !a.begun { return }
     for _ in 0..24 { a.look() }
@@ -782,7 +870,9 @@ fn App.arrive(mut a: App, from: u64, to: u64, t: f32) {
 fn App.draw_open_book(mut a: App, place: Pose, t: f32) {
     let p = if t >= 1.0 { place } else { a.came.between(place, t) }
     a.stood = p
-    a.quads.push(volume(a.shelf.card.id, p))
+    let id = a.shelf.card.id.clone()
+    let book = a.volume(id, p)
+    a.quads.push(book)
 }
 
 /// Marks the lines being read in paragraph `i`, whose first line is at `y`. The mark glides from where it was.
@@ -996,7 +1086,10 @@ fn App.draw_library(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicke
         let warm = a.feel.touch(c.id, inside)
         a.quads.push(bloodkit.Quad { u: warm, kind: bloodkit.CARD, ..solid(left, y, right - left, SHELF, 16.0, bloodkit.Ink { a: 0.022, ..INK }) })
         let pose = Pose { x: LEFT + 22.0, y: y + SHELF * 0.5 - 1.0, size: 70.0 }.toward(g, warm)
-        if a.loaded && a.shelf.card.id == c.id { open = .Some(pose) } else { a.quads.push(volume(c.id, pose)) }
+        if a.loaded && a.shelf.card.id == c.id { open = .Some(pose) } else {
+            let book = a.volume(c.id, pose)
+            a.quads.push(book)
+        }
         let asking = a.leaving == c.id
         let edge = right - 14.0
         let taken = false
@@ -1190,7 +1283,7 @@ fn centre(mut gpu: bloodkit.Gpu, mut out: Vec<bloodkit.Quad>, s: str, size: f64,
 /// Opens the window, with `path` already loaded when there is one.
 pub fn show(path: str, limit: Option<u64>) -> u8
     needs {
-        bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, bloodkit.Drop
+        bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, bloodkit.Drop, bloodkit.Pictures
         PdfKit, Speech, AudioFile, QueuePlayer, objc.AutoreleasePool, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks
     } fails { bloodkit.Broken, std.sys.IoError } {
     objc.with_autorelease_pool() {
@@ -1224,6 +1317,7 @@ pub fn show(path: str, limit: Option<u64>) -> u8
                 app.follow(frame.height)
             }
             let f = bloodkit.Frame { pull: app.pull, level: app.level, time: if app.feel.still { 0.0 } else { frame.time }, ..frame }
+            app.dress(mut g) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("bloodbook: $why") }
             let before = g.lines.wiped
             app.draw(mut g, f, clicked) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("bloodbook: $why") }
             // A click may have changed what belongs on the screen.

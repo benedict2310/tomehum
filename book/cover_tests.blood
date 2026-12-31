@@ -1,0 +1,42 @@
+namespace bloodbook
+
+test "a page gives its first picture, or the one called a cover" {
+    let page = "<html><body><img src='logo.png'/><svg><image xlink:href='art/front.jpg'/></svg><img alt='Book Cover' src='b.jpg'></body></html>"
+    assert page_picture(page, false) == "logo.png"
+    assert page_picture(page, true) == "b.jpg"
+    assert page_picture("<svg><image xlink:href='art/front.jpg'/></svg>", false) == "art/front.jpg"
+    assert page_picture("<p>Rain.</p>", false) == ""
+    // A picture inside the page is not named by its letters.
+    assert page_picture("<img src='data:image/png;base64,cover'>", true) == ""
+}
+
+test "a picture page has next to no words" {
+    assert is_picture_page("<html><body><img src='a.jpg'/><p>Cover</p></body></html>")
+    let long = ""
+    for _ in 0..30 { long = "${long}It rained on the quay. " }
+    assert !is_picture_page("<html><body><img src='a.jpg'/><p>$long</p></body></html>")
+}
+
+test "the audiobook holds its cover" {
+    let tape = Tape { title: "Quay", author: "", cover: [0xFF, 0xD8, 7], rate: 24000, sizes: [], chunks: [], marks: [] }
+    let out = std.text.from_utf8_lossy(m4b_index(tape).view_of())
+    assert out.contains("covr")
+    tape.cover = []
+    assert !std.text.from_utf8_lossy(m4b_index(tape).view_of()).contains("covr")
+}
+
+test "a page takes its cover only from its own folder" {
+    provide { std.sys.Host } {
+        let root = "/tmp/bloodbook-cover-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all("$root/book/art")?
+        defer { let _ = try std.sys.Fs.remove_tree(root) }
+        let photo: Vec<u8> = Vec.filled(80, 7)
+        photo[0] = 0xFF
+        photo[1] = 0xD8
+        std.sys.Fs.write("$root/book/art/cover.jpg", photo)?
+        std.sys.Fs.write("$root/cover.jpg", photo)?
+        assert html_cover("$root/book/a.html", "\u{feff}<img src='art/cover.jpg'>") is .Some(_)
+        assert html_cover("$root/book/a.html", "<img src='../cover.jpg'>") is .None
+        assert html_cover("$root/book/a.html", "<img src='art/../../cover.jpg'>") is .None
+    }
+}

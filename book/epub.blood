@@ -1,7 +1,7 @@
 /// Reads EPUB 2 and 3 in spine order.
 namespace bloodbook
 
-struct Item { id: str, path: str, nav: bool }
+struct Item { id: str, path: str, nav: bool, cover: bool = false }
 
 /// A line of the book's own table of contents, or a landmark. `spot` is an element's id, or "" for the whole file.
 struct Entry { title: str, path: str, spot: str, types: str }
@@ -14,6 +14,9 @@ struct Opf {
     spine: Vec<str>
     /// Where the guide says that the text starts.
     texts: Vec<Entry> = []
+    /// The cover's id, as EPUB 2 gives it, and the pages the guide calls the cover.
+    cover: str = ""
+    fronts: Vec<Entry> = []
 }
 
 fn attr(t: xml.Token, buf: [u8], name: str) -> str {
@@ -71,11 +74,16 @@ fn parse_opf(data: [u8], path: str) -> Opf fails { xml.Error } {
                                 id: attr(token, buf, "id")
                                 path: resolve(path, attr(token, buf, "href"))
                                 nav: attr(token, buf, "properties").contains("nav")
+                                cover: attr(token, buf, "properties").contains("cover-image")
                             })
                         } else if field == "itemref" && attr(token, buf, "linear") != "no" {
                             opf.spine.push(attr(token, buf, "idref"))
                         } else if field == "reference" && (attr(token, buf, "type") == "text" || attr(token, buf, "type") == "start") {
                             opf.texts.push(entry("", path, attr(token, buf, "href"), ""))
+                        } else if field == "reference" && attr(token, buf, "type") == "cover" {
+                            opf.fronts.push(entry("", path, attr(token, buf, "href"), ""))
+                        } else if field == "meta" && attr(token, buf, "name") == "cover" {
+                            opf.cover = attr(token, buf, "content")
                         }
                     }
                     .Text => {

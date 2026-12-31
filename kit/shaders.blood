@@ -137,14 +137,15 @@ float4 sight(Quad q, float2 local, float scale) {
     float3 c = mix(q.ink.rgb * saturate(.5 - cross / aa), float3(1, .22, .055), hit);
     return float4(c, max(hit, saturate(.5 - (cross - 1.) / aa))) * q.ink.a;
 }
-float4 book(Quad q, float2 local, float scale);
+float4 book(Quad q, float2 local, float scale, texture2d_array<float> covers);
 float4 card(Quad q, float2 p, constant Frame &f);
 float4 glow(Quad q, float2 p);
-float4 painted(Part in, Quad q, constant Frame &f, texture2d<float> letters, texture2d<float> blur) {
+float4 painted(Part in, Quad q, constant Frame &f, texture2d<float> letters, texture2d<float> blur,
+               texture2d_array<float> covers) {
     if (q.kind == 0) return glass(q, in.local, in.at.xy, f, blur);
     if (q.kind == 3) return scope_disc(q, in.local, f.scale);
     if (q.kind == 4) return sight(q, in.local, f.scale);
-    if (q.kind == 5) return book(q, in.local, f.scale);
+    if (q.kind == 5) return book(q, in.local, f.scale, covers);
     if (q.kind == 6) return card(q, in.local, f);
     if (q.kind == 7) return glow(q, in.local);
     float cover = q.kind == 1 ? saturate(.5 - edge(in.local, q.box.zw, q.radius) * f.scale)
@@ -152,9 +153,10 @@ float4 painted(Part in, Quad q, constant Frame &f, texture2d<float> letters, tex
     return float4(q.ink.rgb, 1) * q.ink.a * cover;
 }
 fragment float4 panel_fragment(Part in [[stage_in]], constant Frame &f [[buffer(0)]], const device Quad *all [[buffer(1)]],
-                               texture2d<float> letters [[texture(0)]], texture2d<float> blur [[texture(1)]]) {
+                               texture2d<float> letters [[texture(0)]], texture2d<float> blur [[texture(1)]],
+                               texture2d_array<float> covers [[texture(2)]]) {
     Quad q = all[in.n];
-    float4 c = painted(in, q, f, letters, blur);
+    float4 c = painted(in, q, f, letters, blur, covers);
     // A list fades out where it slides under what is around it.
     if (q.pad.y > 0) {
         float y = in.at.y / f.scale;

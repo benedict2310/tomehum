@@ -1,0 +1,53 @@
+/// Makes the cover file of a book: a JPEG for the shelf and the audiobook, or an empty file if the book has no cover.
+namespace bloodbook
+
+/// Rows of pixels a saved cover has at most. Players show it on a phone's whole screen.
+const COVER_ROWS: u64 = 1600
+
+/// Smaller pictures are logos and ornaments.
+const SMALLEST: u64 = 120
+
+/// Whether page one of a PDF is a cover: mostly picture or colour, not letters on paper.
+fn is_cover_page(page: bloodkit.Obj, picture: bloodkit.Obj) -> bool needs { PdfKit, bloodkit.Pictures } {
+    let said = if PdfKit.text(page) is .Some(s) { (PdfKit.utf8(s).to_str() ?? "").len() } else { 0 }
+    if said > 600 { return false }
+    let few = bloodkit.sampled(picture, 40, 60)
+    let paper: u64 = 0
+    for i in 0..2400 { if few[i * 4] > 215 && few[i * 4 + 1] > 215 && few[i * 4 + 2] > 200 { paper += 1 } }
+    paper < 1200
+}
+
+fn keep(picture: bloodkit.Obj, to: str) -> bool needs { bloodkit.Pictures } {
+    let (w, h) = (bloodkit.Pictures.width(picture), bloodkit.Pictures.height(picture))
+    if w < SMALLEST || h < SMALLEST || w > h * 2 || h > w * 3 { return false }
+    bloodkit.save_picture(picture, COVER_ROWS, to)
+}
+
+fn pdf_cover(path: str, to: str) -> bool needs { PdfKit, bloodkit.Pictures } {
+    let d = open_pdf(path) catch { Unreadable { .. } => return false }
+    defer PdfKit.release(d)
+    let .Some(page) = PdfKit.page(d, 0) else { return false }
+    // The size is a limit; the page keeps its shape. 1 is what a reader sees of the page.
+    let .Some(image) = PdfKit.drawn(page, objc.CgSize.new(COVER_ROWS.to_f64(), COVER_ROWS.to_f64()), 1) else { return false }
+    let .Some(picture) = bloodkit.picture_in(image) else { return false }
+    is_cover_page(page, picture) && keep(picture, to)
+}
+
+fn book_cover(path: str, data: [u8], to: str) -> bool needs { PdfKit, bloodkit.Pictures, std.sys.Fs } {
+    if format_of(path, data) == "PDF" { return pdf_cover(path, to) }
+    cover_of(path, data) { found =>
+        let bytes = bloodkit.Pictures.data(bloodkit.Pictures.data_class(), found, found.len())
+        let .Some(image) = bloodkit.Pictures.image(bloodkit.Pictures.alloc(bloodkit.Pictures.image_class()), bytes) else { return false }
+        defer bloodkit.Pictures.release(image)
+        let .Some(picture) = bloodkit.picture_in(image) else { return false }
+        keep(picture, to)
+    }
+}
+
+/// Writes the cover of the book at `path` to `to`.
+pub fn make_cover(path: str, to: str) needs { PdfKit, bloodkit.Pictures, std.sys.Fs } fails { std.sys.IoError } {
+    let data = std.sys.Fs.read(path)?
+    let pool = PdfKit.push()
+    defer PdfKit.pop(pool)
+    if !book_cover(path, data, to) { std.sys.Fs.write(to, [])? }
+}

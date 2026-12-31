@@ -23,6 +23,7 @@ pub shareable extern service PdfKit {
     @objc("UTF8String") fn utf8(s: bloodkit.Obj) -> std.ffi.CStr
     @objc("selectionForRange:") fn select(page: bloodkit.Obj, move span: Span) -> Option<bloodkit.Obj>
     @objc("boundsForPage:") fn bounds(chosen: bloodkit.Obj, page: bloodkit.Obj) -> objc.CgRect
+    @objc("thumbnailOfSize:forBox:") fn drawn(page: bloodkit.Obj, move size: objc.CgSize, area: i64) -> Option<bloodkit.Obj>
     fn release(o: bloodkit.Obj) = "objc_release"
     fn push() -> bloodkit.Obj = "objc_autoreleasePoolPush"
     fn pop(pool: bloodkit.Obj) = "objc_autoreleasePoolPop"

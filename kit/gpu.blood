@@ -67,6 +67,8 @@ pub struct Gpu {
     finish: Obj
     panel: Obj
     letters: Obj
+    /// Filled by `set_cover`.
+    covers: Obj
     pub atlas: Atlas
     /// Lines drawn by `Gpu.write`.
     lines: Lines
@@ -171,6 +173,7 @@ fn open_layer(scene_source: str, layer: Obj) -> Gpu needs { Mac, Metal, CoreText
         blur_y: pipeline(device, library, "full_vertex", "blur_y_fragment", FORMAT_LIGHT, .Replace)?
         panel: pipeline(device, library, "panel_vertex", "panel_fragment", FORMAT_SCREEN, .Over)?
         letters
+        covers: cover_sheet(device)?
         atlas
         lines: Lines.new()
         finish: pipeline(device, library, "full_vertex", "finish_fragment", FORMAT_SCREEN, .Replace)?
@@ -330,6 +333,7 @@ pub fn Gpu.draw(mut g: Gpu, f: Frame, quads: [Quad], overlay: (Obj, u64) -> ()) 
         Metal.fragment_buffer(screen, panel.handle, 0, 1)
         // Both screen pipelines sample the blur at texture 1.
         Metal.fragment_texture(screen, g.letters, 0)
+        Metal.fragment_texture(screen, g.covers, 2)
         Metal.draw(screen, SHAPE_STRIP, 0, 4, parts)
         if g.measure_hud { g.hud_encode_ns += thread_ns() - before }
     }
@@ -357,6 +361,7 @@ pub fn Gpu.close(g: Gpu) needs { Mac } {
     for slot in g.slots { Mac.release(slot.quads.handle) }
     Mac.release(g.pass.descriptor)
     Mac.release(g.letters)
+    Mac.release(g.covers)
     Mac.release(g.panel)
     Mac.release(g.finish)
     Mac.release(g.blur_y)

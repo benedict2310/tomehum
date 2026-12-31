@@ -1,0 +1,148 @@
+/// Cuts a script into pieces a voice can speak in one breath of work: whole
+/// sentences where they fit, and clauses where one sentence is too long.
+namespace bloodbook
+
+/// Bytes a piece aims for and may not pass. Voices drift on long input and sound flat on very short input.
+const GOAL: u64 = 240
+const MOST: u64 = 400
+
+/// The silence after a piece.
+@derive(Copy, Eq)
+pub enum Rest { Sentence, Paragraph, Chapter }
+
+/// `start..end` is a byte range of `Script.text`. `line` is the script line it came from.
+@derive(Copy)
+pub struct Piece {
+    pub start: u64
+    pub end: u64
+    pub line: u64
+    pub rest: Rest
+}
+
+/// Short forms whose full stop does not end a sentence, in small letters.
+const SHORT_FORMS: [str; 32] = [
+    "mr", "mrs", "ms", "dr", "st", "prof", "rev", "gen", "col", "capt", "lt", "sgt", "hon", "messrs", "mme", "mlle"
+    "vs", "etc", "no", "vol", "pp", "fig", "hr", "fr", "bzw", "usw", "sr", "sra", "sig", "dott", "nr", "jr"
+]
+
+/// Bytes of a sentence end at `i`, or 0: Latin, Arabic, Devanagari and East Asian marks.
+fn stop_len(s: [u8], i: u64) -> u64 {
+    let c = s[i]
+    if c == '.' || c == '!' || c == '?' { return 1 }
+    if i + 2 < s.len() && c == 0xE3 && s[i + 1] == 0x80 && s[i + 2] == 0x82 { return 3 }
+    if i + 2 < s.len() && c == 0xEF && s[i + 1] == 0xBC && (s[i + 2] == 0x81 || s[i + 2] == 0x9F) { return 3 }
+    if i + 2 < s.len() && c == 0xE0 && s[i + 1] == 0xA5 && s[i + 2] == 0xA4 { return 3 }
+    if i + 1 < s.len() && c == 0xD8 && s[i + 1] == 0x9F { return 2 }
+    0
+}
+
+/// The end of closing quotes and brackets from `i`.
+fn past_closers(s: [u8], i: u64) -> u64 {
+    let at = i
+    while at < s.len() {
+        let c = s[at]
+        if c == '"' || c == '\'' || c == ')' {
+            at += 1
+        } else if at + 2 < s.len() && c == 0xE2 && s[at + 1] == 0x80 && (s[at + 2] == 0x9D || s[at + 2] == 0x99 || s[at + 2] == 0x9C) {
+            at += 3
+        } else if at + 1 < s.len() && c == 0xC2 && s[at + 1] == 0xBB {
+            at += 2
+        } else if at + 2 < s.len() && c == 0xE3 && s[at + 1] == 0x80 && (s[at + 2] == 0x8D || s[at + 2] == 0x8F) {
+            at += 3
+        } else {
+            break
+        }
+    }
+    at
+}
+
+/// Whether the full stop at `dot` belongs to a short form or an initial.
+fn is_short_form(s: [u8], from: u64, dot: u64) -> bool {
+    let at = dot
+    while at > from && ((s[at - 1] >= 'a' && s[at - 1] <= 'z') || (s[at - 1] >= 'A' && s[at - 1] <= 'Z')) { at -= 1 }
+    let n = dot - at
+    if n == 0 || n > 6 { return false }
+    // "I." is the word far more often than an initial.
+    if n == 1 { return s[at] >= 'A' && s[at] <= 'Z' && s[at] != 'I' }
+    let word = std.text.lower(std.text.from_utf8_lossy(s[at..dot]))
+    for f in SHORT_FORMS { if word == f { return true } }
+    false
+}
+
+/// The end of the sentence that starts at `from`.
+fn sentence_end(s: [u8], from: u64) -> u64 {
+    let i = from
+    while i < s.len() {
+        let n = stop_len(s, i)
+        if n == 0 {
+            i += 1
+            continue
+        }
+        let first = i
+        while i < s.len() && stop_len(s, i) > 0 { i += stop_len(s, i) }
+        let single = i == first + 1 && s[first] == '.'
+        let end = past_closers(s, i)
+        if end >= s.len() { return s.len() }
+        // East Asian text puts no space after a stop.
+        if n > 1 && s[end] != ' ' { return end }
+        if s[end] != ' ' || (single && is_short_form(s, from, first)) { continue }
+        // A small letter goes on with the sentence: "What?" said he.
+        if end + 1 < s.len() && s[end + 1] >= 'a' && s[end + 1] <= 'z' { continue }
+        return end
+    }
+    s.len()
+}
+
+/// The best place to cut `s[from..end]` when it is too long: a clause mark, else a space, else a letter edge.
+fn clause_cut(s: [u8], from: u64, end: u64) -> u64 {
+    let limit = std.num.min(from + MOST, end)
+    let mark: u64 = 0
+    let space: u64 = 0
+    for i in from + 1..limit {
+        if s[i] == ' ' {
+            space = i
+            let p = s[i - 1]
+            if i > from + GOAL / 3 && (p == ',' || p == ';' || p == ':') { mark = i }
+        }
+        if i > from + GOAL / 3 && i + 2 < limit && s[i] == 0xE2 && s[i + 1] == 0x80 && s[i + 2] == 0x94 { mark = i + 3 }
+        if i > from + GOAL / 3 && i + 2 < limit && s[i] == 0xE3 && s[i + 1] == 0x80 && s[i + 2] == 0x81 { mark = i + 3 }
+    }
+    if mark > 0 { return mark }
+    if space > 0 { return space }
+    let at = limit
+    while at > from + 1 && s[at] & 0xC0 == 0x80 { at -= 1 }
+    at
+}
+
+/// Pieces from the line the reader chose to the end of the book.
+pub fn cut(script: Script) -> Vec<Piece> {
+    let out: Vec<Piece> = Vec.with_capacity(script.text.len() / 160 + 16)
+    let all = script.text.view_of()
+    for l in script.first..script.lines.len() {
+        let line = script.lines[l]
+        let s = all[line.start..line.end]
+        let begin: u64 = 0
+        let i: u64 = 0
+        while begin < s.len() {
+            // Sentences join up while the piece stays near its goal.
+            let end = begin
+            while i < s.len() {
+                let next = sentence_end(s, i)
+                if end > begin && next - begin > GOAL { break }
+                end = next
+                i = if next < s.len() && s[next] == ' ' { next + 1 } else { next }
+            }
+            while end - begin > MOST {
+                let at = clause_cut(s, begin, end)
+                out.push(Piece { start: line.start + begin, end: line.start + at, line: l, rest: .Sentence })
+                begin = if s[at] == ' ' { at + 1 } else { at }
+            }
+            if end > begin { out.push(Piece { start: line.start + begin, end: line.start + end, line: l, rest: .Sentence }) }
+            begin = i
+        }
+        if out.len() > 0 && out[out.len() - 1].line == l {
+            out[out.len() - 1].rest = if line.role == .Chapter { .Chapter } else { .Paragraph }
+        }
+    }
+    out
+}

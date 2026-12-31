@@ -49,6 +49,15 @@ fn print_script(path: str) -> u8 needs { PdfKit, std.sys.Fs, std.sys.Stdio, std.
     let read = std.perf.now_ns()
     let script = clean(book)
     let done = std.perf.now_ns()
+    let pieces = cut(script)
+    let cut_at = std.perf.now_ns()
+    let longest: u64 = 0
+    let spoken: u64 = 0
+    for p in pieces {
+        longest = std.num.max(longest, p.end - p.start)
+        spoken += p.end - p.start
+    }
+    std.sys.Stdio.eprintln("${pieces.len()} pieces, longest $longest bytes, $spoken in all, cut in ${(cut_at - done) / 1000} us")
     let chapters: u64 = 0
     for line in script.lines { if line.role == .Chapter { chapters += 1 } }
     std.sys.Stdio.eprintln("${book.title} | ${book.author} | ${book.language}")

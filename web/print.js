@@ -78,13 +78,26 @@ function inOrder(all) {
   return beside > lines.length * 0.2 ? all : [...all.slice(0, feet), ...down];
 }
 
+/** The page's text. PDF.js has `getTextContent` for this, but Safari can't run the loop in it. */
+async function textOf(page) {
+  const items = [];
+  const styles = {};
+  const reader = page.streamTextContent().getReader();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return { items, styles };
+    items.push(...value.items);
+    Object.assign(styles, value.styles);
+  }
+}
+
 /** Every printed line and bookmark of `pdf`. `progress` hears how many pages are read. */
 export async function printed(pdf, progress = () => {}) {
   const rows = [];
   let first = 0;
   for (let i = 0; i < pdf.numPages; i++) {
     const page = await pdf.getPage(i + 1);
-    const { items, styles } = await page.getTextContent();
+    const { items, styles } = await textOf(page);
     for (const l of linesOf(items, styles)) {
       const text = clean(l.text).trim();
       if (i === 0) first += new TextEncoder().encode(text).length;

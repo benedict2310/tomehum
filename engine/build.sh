@@ -4,7 +4,9 @@ set -eu
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=15.0
 root=$PWD
-mkdir -p vendor/lib
+# Outside the package, because Blood refuses the symbolic links in these sources.
+cache=${BLOODBOOK_ENGINES:-$HOME/Library/Caches/bloodbook-engines}
+mkdir -p vendor/lib "$cache"
 
 # fetch FOLDER URL COMMIT
 fetch() {
@@ -14,7 +16,7 @@ fetch() {
 }
 
 # The fast voice: Gradium's Phonon runtime.
-fast=vendor/xn-ptts
+fast=$cache/xn-ptts
 if [ ! -d "$fast" ]; then
     fetch "$fast" https://github.com/gradium-ai/xn-ptts c2d75f7
     git -C "$fast" apply "$root/engine/ptts-cpu.patch"
@@ -23,7 +25,7 @@ fi
 cp "$fast/target/release/libptts_ffi.a" vendor/lib/
 
 # The rich voice: ZONOS3-Mini in audio.cpp.
-rich=vendor/audio.cpp
+rich=$cache/audio.cpp
 fetch "$rich" https://github.com/0xShug0/audio.cpp 6c13bcf
 cmake -S "$rich" -B "$rich/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
     -DAUDIOCPP_BUILD_C_API=ON -DAUDIOCPP_BUILD_C_API_STATIC=ON -DAUDIOCPP_MODEL_SET=custom -DAUDIOCPP_MODELS=zonos3 -DAUDIOCPP_DEPLOYMENT_BUILD=ON \

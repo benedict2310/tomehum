@@ -55,6 +55,8 @@ struct App {
     /// Reading has begun, so the start is fixed and lines are places to jump to.
     begun: bool = false
     has_voice: bool = false
+    /// Piece to go on from once the chosen voice is downloaded.
+    waiting: Option<u64> = .None
     pieces: Vec<Piece> = []
     runs: Vec<Run> = []
     ready: Vec<bool> = []
@@ -103,7 +105,10 @@ fn App.open(mut a: App, path: str) needs { PdfKit, QueuePlayer, std.sys.Fs, std.
             minutes
             path: path.clone()
         }
-        if place is .Some(p) && a.has_voice { a.begin(p.piece) }
+        a.waiting = .None
+        if place is .Some(p) {
+            if a.has_voice { a.begin(p.piece) } else { a.waiting = .Some(p.piece) }
+        }
     } catch {
         Unreadable { why } => a.problem = why
         std.sys.IoError { .. } => a.problem = "This file can't be opened."
@@ -156,6 +161,7 @@ fn App.begin(mut a: App, piece: u64) needs { QueuePlayer, std.sys.Fs, std.sys.Pr
     a.ready = Vec.filled(a.runs.len(), false)
     a.spoken = 0
     a.begun = true
+    a.waiting = .None
     a.probe = 0
     for _ in 0..a.runs.len() { a.look() }
     a.cue = []
@@ -226,13 +232,13 @@ fn App.fetch(mut a: App) needs { std.sys.Process } {
 
 /// Goes on at the same place with the other voice.
 fn App.change_voice(mut a: App) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
-    let was = a.begun
-    let piece = a.piece
+    let from: Option<u64> = if a.begun { .Some(a.piece) } else { a.waiting }
     let playing = a.player.playing
     a.leave()
     a.library.choose(a.library.reader.other())
     a.has_voice = a.library.has_voice()
-    if was && a.has_voice {
+    a.waiting = from
+    if from is .Some(piece) && a.has_voice {
         a.begin(piece)
         a.player.set_playing(playing)
     }
@@ -271,6 +277,7 @@ fn App.tick(mut a: App) needs { QueuePlayer, PdfKit, std.sys.Fs, std.sys.Process
             .Voice => {
                 if fine { a.library.keep_voice() catch { std.sys.IoError { .. } => a.note = "The voice could not be saved." } }
                 a.has_voice = a.library.has_voice()
+                if a.has_voice && a.waiting is .Some(piece) { a.begin(piece) }
                 if !a.has_voice { a.note = "The voice could not be downloaded. Check the internet connection." }
             }
         }
@@ -382,7 +389,10 @@ fn App.draw(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
                 continue
             }
             let hot = f.cursor_y >= y && f.cursor_y < y + ROW && f.cursor_y < f.height - BAR && f.cursor_x >= 0.0 && f.cursor_x <= f.width
-            if hot && clicked && !a.begun { a.shelf.script.first = i }
+            if hot && clicked && !a.begun {
+                a.shelf.script.first = i
+                a.waiting = .None
+            }
             if hot && clicked && a.begun && i >= a.shelf.script.first {
                 for k in 0..a.pieces.len() {
                     if a.pieces[k].line >= i {

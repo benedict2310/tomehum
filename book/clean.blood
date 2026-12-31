@@ -278,6 +278,13 @@ fn drop_contents(mut s: Script, run: u64, ends: bool) {
         }
     }
     if heads < CONTENTS_RUN { return }
+    // Titles rarely end like sentences, so chapters of one short paragraph are not a list.
+    let told: u64 = 0
+    for i in first..last {
+        let line = s.lines[i]
+        if line.role == .Prose && ends_sentence(s.text.view_range(line.start, line.end)) { told += 1 }
+    }
+    if told * 2 >= heads { return }
     if ends {
         s.lines.truncate(first)
         return

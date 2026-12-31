@@ -1,0 +1,43 @@
+namespace bloodbook
+
+fn said(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    speakable(mut out, std.bytes.of_str(raw))
+    out.into_str_lossy()
+}
+
+fn from_lines(text: str) -> Script { clean(read_plain(std.bytes.of_str(text))) }
+
+const PROSE: str = "It was a quiet morning in the town, and nobody on the long street had yet opened a shutter or lit a stove. The baker alone was awake, as he had been since three, and he alone saw the grey horse come down the hill without a rider."
+
+test "note marks and symbols go, words stay" {
+    assert said("humanum est errare, * but...") == "humanum est errare, but..."
+    assert said("le Proverbe:*(2) \u{201c}Jerome\u{201d}[12].") == "le Proverbe: \u{201c}Jerome\u{201d}."
+    assert said("_very_ e\u{fb03}cient\u{a0}caf\u{e9}\u{ad}s") == "very efficient caf\u{e9}s"
+    assert said("Catiche,\u{201d} * muttered") == "Catiche,\u{201d} muttered"
+}
+
+test "chapter names" {
+    for s in ["chapter i", "book one: 1805", "xiv", "part two", "kapitel 3", "prologue"] { assert names_chapter(s) }
+    for s in ["part of him wanted to stay", "book in hand, he left", "it was late", ""] { assert !names_chapter(s) }
+}
+
+test "starts at chapter one, past the licence and contents" {
+    let toc = "Contents\n\nBOOK ONE\n\nCHAPTER I\n\nCHAPTER II\n\nAn odd title\n\nBOOK TWO\n\nCHAPTER I\n\nCHAPTER II\n\n"
+    let s = from_lines("Licence\n\n*** START OF THE PROJECT GUTENBERG EBOOK X ***\n\nX\n\n${toc}BOOK ONE\n\nCHAPTER I\n\n$PROSE\n\n* A note.\n\n12\n\n* * *\n\nEnd.\n\n*** END OF THE PROJECT GUTENBERG EBOOK X ***\n\nLicence")
+    assert s.line_text(s.first) == "BOOK ONE"
+    assert s.line_text(s.first + 1) == "CHAPTER I"
+    assert s.line_text(s.first + 3) == "End."
+    assert s.lines.len() == s.first + 4
+}
+
+test "without headings it skips legal text" {
+    let s = from_lines("Copyright \u{a9} 2020. All rights reserved. $PROSE\n\n$PROSE")
+    assert s.first == 1
+}
+
+test "a dialogue of short lines is not contents" {
+    let s = from_lines("CHAPTER I\n\n$PROSE\n\nYes.\n\nNo.\n\nWhy?\n\nCHAPTER II\n\n$PROSE")
+    assert s.lines.len() == 7
+    assert s.first == 0
+}

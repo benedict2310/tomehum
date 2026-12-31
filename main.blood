@@ -29,10 +29,14 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.
     let data = std.sys.Fs.read(args[1])?
     let began = std.perf.now_ns()
     let book = open_book(args[1], data)?
-    let us = (std.perf.now_ns() - began) / 1000
-    std.sys.Stdio.write_out("${book.title} | ${book.author} | ${book.language} | ${book.blocks.len()} blocks, ${book.text.len()} bytes, $us us\n")?
-    for i in 0..book.blocks.len() {
-        std.sys.Stdio.write_out("${book.block_text(i)?}\n")?
-    }
+    let read = std.perf.now_ns()
+    let script = clean(book)
+    let done = std.perf.now_ns()
+    let chapters: u64 = 0
+    for line in script.lines { if line.role == .Chapter { chapters += 1 } }
+    std.sys.Stdio.eprintln("${book.title} | ${book.author} | ${book.language}")
+    std.sys.Stdio.eprintln("read ${(read - began) / 1000} us, clean ${(done - read) / 1000} us")
+    std.sys.Stdio.eprintln("${script.lines.len()} lines, $chapters headings, starts at line ${script.first}")
+    for i in script.first..script.lines.len() { std.sys.Stdio.write_out("${script.line_text(i)}\n")? }
     0
 }

@@ -78,6 +78,20 @@ function inOrder(all) {
   return beside > lines.length * 0.2 ? all : [...all.slice(0, feet), ...down];
 }
 
+/** Text drawn sideways on a page that is shown turned, as the reader sees it. */
+function upright(items, page) {
+  let across = 0;
+  for (const { str, transform: [a, b] = [] } of items) if (str) across += Math.abs(b) > Math.abs(a) ? str.length : -str.length;
+  if (across <= 0 || page.rotate % 180 === 0) return items;
+  const [left, bottom, right, top] = page.view;
+  return items.map((item) => {
+    if (!item.transform) return item;
+    const [a, b, c, d, x, y] = item.transform;
+    const transform = page.rotate === 90 ? [b, -a, d, -c, y - bottom, right - x] : [-b, a, -d, c, top - y, x - left];
+    return { ...item, transform };
+  });
+}
+
 /** The page's text. PDF.js has `getTextContent` for this, but Safari can't run the loop in it. */
 async function textOf(page) {
   const items = [];
@@ -98,7 +112,7 @@ export async function printed(pdf, progress = () => {}) {
   for (let i = 0; i < pdf.numPages; i++) {
     const page = await pdf.getPage(i + 1);
     const { items, styles } = await textOf(page);
-    for (const l of linesOf(items, styles)) {
+    for (const l of linesOf(upright(items, page), styles)) {
       const text = clean(l.text).trim();
       if (i === 0) first += new TextEncoder().encode(text).length;
       const mono = l.mono > l.letters * 0.9 && l.letters > 10 ? 1 : 0;

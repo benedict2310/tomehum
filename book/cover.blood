@@ -41,7 +41,7 @@ fn is_picture_page(page: [u8]) -> bool {
 
 fn epub_cover(data: [u8], take: ([u8]) -> bool) -> bool {
     try {
-        let zipped = zip.Archive.from_bytes(data)?
+        let zipped = open_zip(data)?
         let opts = zip.Options {}
         let path = package_path(zipped.bytes("META-INF/container.xml", opts)?)?
         let opf = parse_opf(zipped.bytes(path, opts)?, path)?

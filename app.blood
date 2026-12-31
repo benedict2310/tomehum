@@ -477,12 +477,18 @@ fn App.change_voice(mut a: App) needs { QueuePlayer, std.sys.Fs, std.sys.Process
 }
 
 /// Shows a finished audiobook in Finder, saving it first unless that is already done.
-fn App.show_audio(mut a: App, card: Card) needs { std.sys.Fs, std.sys.Process } {
+fn App.show_audio(mut a: App, card: Card) needs { PdfKit, QueuePlayer, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if a.busy(.Export) { return }
     try {
         if card.saved != "" && card.saved_sound == card.sound && std.sys.Fs.exists(card.saved)? {
             a.helpers.push(a.library.reveal(card.saved)?)
             a.errands.push(.Show)
+            return
+        }
+        if card.lines == 0 {
+            // The book was read by other rules, so some of its audio may be missing.
+            a.resume(card)
+            a.note = "This book is read a little differently now. Save it once all audio is ready."
             return
         }
         let to = a.library.audiobook_path(card)?
@@ -1040,7 +1046,7 @@ fn time_left(seconds: f32) -> str {
 }
 
 fn App.draw_bar(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
-    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, QueuePlayer, std.sys.Fs, std.sys.Process } fails { bloodkit.Broken } {
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, PdfKit, QueuePlayer, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { bloodkit.Broken } {
     let top = f.height - BAR
     a.quads.push(solid(0.0, top, f.width, 1.0, 0.0, FAINT))
     let row = top + 28.0

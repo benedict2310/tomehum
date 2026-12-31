@@ -55,6 +55,8 @@ function icon(name, label, act) {
 }
 
 function tipped(el, label) {
+  // The label may be on screen while its button changes.
+  if ($('tip').textContent === el.dataset.tip) $('tip').textContent = label;
   el.dataset.tip = label;
   el.setAttribute('aria-label', label);
 }
@@ -140,7 +142,8 @@ function addAll(files) {
 /** Says something above the library, or under the first screen's card. */
 function say(text, warm = false) {
   const el = $('said');
-  el.textContent = text || 'Drop an EPUB, MOBI, PDF, HTML, Markdown or text book anywhere to add it.';
+  const how = matchMedia('(hover: hover)').matches ? 'Drop an EPUB, MOBI, PDF, HTML, Markdown or text book anywhere to add it.' : 'Your books stay on this device.';
+  el.textContent = text || how;
   el.classList.toggle('warm', warm);
   document.querySelector('#empty .trouble').textContent = text;
 }
@@ -281,28 +284,24 @@ function placeMark(jump = false) {
   const el = lineAt(i);
   if (!el) return;
   const mark = $('mark');
-  const measure = () => {
-    let r = el.getBoundingClientRect();
-    if (piece && el.firstChild) {
-      const range = document.createRange();
-      const size = el.firstChild.length;
-      range.setStart(el.firstChild, Math.min(piece.from, size));
-      range.setEnd(el.firstChild, Math.min(piece.to, size));
-      const said = range.getBoundingClientRect();
-      if (said.height) r = said;
-    }
-    return { top: r.top - $('text').getBoundingClientRect().top, height: r.height };
-  };
+  let r = el.getBoundingClientRect();
+  if (piece && el.firstChild) {
+    const range = document.createRange();
+    const size = el.firstChild.length;
+    range.setStart(el.firstChild, Math.min(piece.from, size));
+    range.setEnd(el.firstChild, Math.min(piece.to, size));
+    const said = range.getBoundingClientRect();
+    if (said.height) r = said;
+  }
+  const page = $('page');
+  const top = r.top - $('text').getBoundingClientRect().top;
+  const { height } = r;
   const follow = jump || performance.now() > state.calm;
-  const far = Math.abs(el.getBoundingClientRect().top - $('page').getBoundingClientRect().top) > innerHeight * 1.5;
-  // Lines never seen have only a guessed height, so a far one is brought near before it is measured.
-  if (follow && far) el.scrollIntoView({ block: 'center' });
-  const { top, height } = measure();
+  const far = Math.abs(r.top - page.getBoundingClientRect().top) > innerHeight * 1.5;
   mark.classList.toggle('jump', jump || far);
   mark.style.transform = `translateY(${top - 3}px)`;
   mark.style.height = `${height + 6}px`;
   if (!follow) return;
-  const page = $('page');
   const to = top - page.clientHeight * 0.32;
   const still = jump || far || matchMedia('(prefers-reduced-motion: reduce)').matches;
   page.scrollTo({ top: to, behavior: still ? 'instant' : 'smooth' });
@@ -386,6 +385,7 @@ function begin(piece) {
       drawBar();
     },
     onVoice: (part) => {
+      if (part === null) localStorage.setItem('voice', 'here');
       state.voice = part;
       drawBar();
     },
@@ -506,7 +506,7 @@ function drawBar() {
   const done = begun && card.made === card.runs;
   const audio = done ? 'All audio is ready' : `${percent(card.made, card.runs)}% of the audio is ready`;
   let where = '';
-  let under = begun ? audio : `The voice is a ${megabytes(VOICE_BYTES)} download, once.`;
+  let under = begun ? audio : localStorage.getItem('voice') ? '' : `The voice is a ${megabytes(VOICE_BYTES)} download, once.`;
   if (begun) where = !inReader() ? card.title : playing && player.waiting ? 'Speaking this part\u2026' : `${percent(pieceNow(), script.pieces.length)}% read`;
   if (state.voice !== null) {
     where = 'Getting the voice ready\u2026';
@@ -649,12 +649,14 @@ addEventListener('resize', () => {
   lastWidth = innerWidth;
 });
 
+const resting = matchMedia('(hover: hover)').matches ? 'Choose a book, or drop it here' : 'Choose a book';
+$('drop-title').textContent = resting;
 let hovering = 0;
 const hover = (n) => {
   hovering = n;
   state.over = n > 0;
   document.body.classList.toggle('over', state.over);
-  $('drop-title').textContent = state.over ? 'Let go to open' : 'Choose a book, or drop it here';
+  $('drop-title').textContent = state.over ? 'Let go to open' : resting;
 };
 addEventListener('dragenter', (e) => (e.preventDefault(), hover(hovering + 1)));
 addEventListener('dragleave', () => hover(Math.max(hovering - 1, 0)));

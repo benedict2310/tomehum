@@ -119,9 +119,10 @@ export class Narrator {
         if (this.once.signal.aborted) continue;
         console.error(e);
         const full = e?.name === 'QuotaExceededError';
-        this.onTrouble(full ? 'full' : navigator.onLine === false ? 'offline' : 'failed');
-        if (full || ++again > 4) return;
-        await new Promise((done) => setTimeout(done, 2000 * again));
+        const offline = navigator.onLine === false;
+        this.onTrouble(full ? 'full' : offline ? 'offline' : 'failed');
+        if (full || (++again > 4 && !offline)) return;
+        await new Promise((done) => setTimeout(done, 2000 * Math.min(again, 5)));
       } finally {
         this.speaking = undefined;
       }

@@ -57,14 +57,14 @@ button:focus-visible, li:focus-visible, .open:focus-visible { outline: 2px solid
 @keyframes sway { to { transform: rotateX(4deg) rotateY(38deg); } }
 
 /* Library */
-#library { display: grid; grid-template-rows: auto auto minmax(0, 1fr); }
+#library { display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); }
 #library > header { padding: 44px var(--side) 10px; display: grid; grid-template-columns: 1fr auto; align-items: center; }
 #library header p { grid-column: 1 / -1; min-height: 20px; }
 #said.warm { color: var(--ember); }
 #formats { display: flex; gap: 8px; overflow-x: auto; padding: 4px calc(var(--side) - 14px) 10px; scrollbar-width: none; }
 #formats:empty { display: none; }
 #shelf {
-  list-style: none; overflow-y: auto; padding: 8px calc(var(--side) - 14px) 24px; display: grid; gap: 8px; align-content: start;
+  list-style: none; overflow-y: auto; padding: 8px calc(var(--side) - 14px) 24px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-content: start;
   mask: linear-gradient(transparent, #000 10px);
 }
 #shelf li {
@@ -92,9 +92,9 @@ button:focus-visible, li:focus-visible, .open:focus-visible { outline: 2px solid
 #text { position: relative; max-width: 928px; padding: 8px var(--side) 45vh; }
 #text p, #text h2 {
   font-size: 15px; line-height: 23px; padding: 6.5px 14px; margin: 0 -14px; border-radius: 10px; cursor: pointer; font-weight: 400;
-  content-visibility: auto; contain-intrinsic-size: auto 82px; overflow-wrap: anywhere;
+  overflow-wrap: anywhere;
 }
-#text h2 { font-weight: 650; contain-intrinsic-size: auto 36px; }
+#text h2 { font-weight: 650; }
 #text .out { color: var(--quiet); opacity: .8; }
 @media (hover: hover) { #text p:hover, #text h2:hover { background: #ffffff0a; } }
 #mark {

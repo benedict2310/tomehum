@@ -69,6 +69,21 @@ test "a second audiobook of the same name gets its own file" {
     }
 }
 
+test "a path given to another book is not deleted with the first" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let l = shop()?
+        let first = put_book(l, "one", [])?
+        first.saved = "/music/Emma.m4b"
+        l.keep_card(first)?
+        std.sys.Fs.make_dir_all("/music")?
+        std.sys.Fs.write("/music/Emma.m4b", [1])?
+        let _ = put_book(l, "two", [])?
+        l.claim("two", "/music/Emma.m4b")
+        l.drop_book(l.card("one") ?? Card {})?
+        assert std.sys.Fs.exists("/music/Emma.m4b")?
+    }
+}
+
 test "file names are safe in Finder" {
     assert file_name("Either/Or: part 1") == "Either-Or- part 1"
     assert file_name("..") == "Audiobook"

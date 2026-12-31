@@ -405,6 +405,8 @@ fn App.saved(mut a: App) needs { std.sys.Fs, std.sys.Process } {
     let .Some(card) = found else { return }
     card.saved = a.saving.to.clone()
     card.saved_sound = a.saving.sound.clone()
+    a.library.claim(card.id, card.saved)
+    if !open && a.shelf.card.saved == card.saved { a.shelf.card.saved = "" }
     a.library.keep_card(card) catch { std.sys.IoError { .. } => () }
     let child = a.library.reveal(card.saved) catch { std.sys.IoError { .. } => return }
     a.helpers.push(child)

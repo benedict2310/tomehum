@@ -138,6 +138,16 @@ pub fn Library.drop_book(l: Library, c: Card) needs { std.sys.Fs } fails { std.s
     std.sys.Fs.remove_tree(l.folder(c.id))?
 }
 
+/// Gives the audiobook at `path` to book `id`. A book whose file was moved away may still name this path.
+pub fn Library.claim(l: Library, id: str, path: str) needs { std.sys.Fs } {
+    for c in l.cards() {
+        if c.id == id || c.saved != path { continue }
+        let other = c.clone()
+        other.saved = ""
+        l.keep_card(other) catch { std.sys.IoError { .. } => () }
+    }
+}
+
 /// Where the audiobook of `c` goes: where it was before, or a free name in the Music folder.
 pub fn Library.audiobook_path(l: Library, c: Card) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     if c.saved != "" && std.sys.Fs.exists(c.saved)? { return c.saved.clone() }

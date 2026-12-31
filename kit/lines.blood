@@ -13,6 +13,8 @@ pub extern service LineText {
     @objc("setObject:forKey:") fn put(d: Obj, value: Obj, key: Obj)
     fn attributed(alloc: Option<Obj>, s: Obj, attributes: Obj) -> Obj = "CFAttributedStringCreate"
     fn line(s: Obj) -> Obj = "CTLineCreateWithAttributedString"
+    fn typesetter(s: Obj) -> Obj = "CTTypesetterCreateWithAttributedString"
+    fn fits(t: Obj, from: i64, width: f64) -> i64 = "CTTypesetterSuggestLineBreak"
     fn bounds(line: Obj, mut ascent: f64, mut descent: f64, mut leading: f64) -> f64 = "CTLineGetTypographicBounds"
     fn draw_line(line: Obj, onto: Obj) = "CTLineDraw"
     fn move_to(context: Obj, x: f64, y: f64) = "CGContextSetTextPosition"
@@ -35,16 +37,53 @@ pub struct Lines {
     x: u64 = 0
     y: u64 = LINES_TOP
     row: u64 = 0
+    /// How often the sheet was wiped. Lines placed before a wipe must be placed again.
+    pub wiped: u64 = 0
 }
 
 pub fn Lines.new() -> Lines { Lines { slots: Map.new() } }
 
 fn Lines.clear(mut c: Lines, scale: f64) {
     c.slots.clear()
+    c.wiped += 1
     c.scale = scale
     c.x = 0
     c.y = LINES_TOP
     c.row = 0
+}
+
+/// `s` in `font`, in whatever color the page is drawn with.
+fn in_font(s: str, font: Obj) -> Obj needs { Mac, LineText } fails { Broken } {
+    let look = Mac.make(LineText.dictionary())
+    defer Mac.release(look)
+    LineText.put(look, font, text("NSFont")?)
+    LineText.put(look, LineText.yes(LineText.number_class(), true), text("CTForegroundColorFromContext")?)
+    LineText.attributed(.None, text(s)?, look)
+}
+
+/// Breaks `s` into lines at most `width` points wide. Returns the byte where each line ends.
+pub fn wrap(s: str, size: f64, strong: bool, width: f64) -> Vec<u64> needs { Mac, CoreText, LineText } fails { Broken } {
+    let .Some(font) = CoreText.system_font(if strong { 3 } else { 2 }, size, .None) else { fail Broken { why: "no system font" } }
+    defer CoreText.drop(font)
+    let styled = in_font(s, font)?
+    defer CoreText.drop(styled)
+    let setter = LineText.typesetter(styled)
+    defer CoreText.drop(setter)
+    let out: Vec<u64> = []
+    let bytes: [u8] = s
+    // CoreText counts UTF-16 units.
+    let unit: i64 = 0
+    let at: u64 = 0
+    while at < bytes.len() {
+        let next = unit + std.num.max(LineText.fits(setter, unit, width), 1)
+        while at < bytes.len() && (unit < next || bytes[at] & 0xC0 == 0x80) {
+            let c = bytes[at]
+            if c & 0xC0 != 0x80 { unit += if c >= 0xF0 { 2 } else { 1 } }
+            at += 1
+        }
+        out.push(at)
+    }
+    out
 }
 
 /// Shapes `s` at `size` points, or finds it from an earlier frame.
@@ -57,11 +96,7 @@ pub fn Gpu.line(mut g: Gpu, s: str, size: f64, strong: bool) -> LineBox needs { 
     let kind: u32 = if strong { 3 } else { 2 }
     let .Some(font) = CoreText.system_font(kind, size * scale, .None) else { fail Broken { why: "no system font" } }
     defer CoreText.drop(font)
-    let look = Mac.make(LineText.dictionary())
-    defer Mac.release(look)
-    LineText.put(look, font, text("NSFont")?)
-    LineText.put(look, LineText.yes(LineText.number_class(), true), text("CTForegroundColorFromContext")?)
-    let styled = LineText.attributed(.None, text(s)?, look)
+    let styled = in_font(s, font)?
     defer CoreText.drop(styled)
     let line = LineText.line(styled)
     defer CoreText.drop(line)

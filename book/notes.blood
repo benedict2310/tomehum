@@ -29,7 +29,12 @@ fn parts_at_mark(left: PrintLine, right: PrintLine) -> bool {
     let a: [u8] = left.text
     let b: [u8] = right.text
     if a.len() < 3 || b.len() == 0 { return false }
-    if right.size > left.size { return b[0] >= '1' && b[0] <= '9' && note_number(right.text) > 0 && b.len() > 2 && !is_space(b[1]) && b[1] != '.' && b[2] != '.' }
+    if right.size > left.size {
+        // "1. The" opens a list, and "10 Boats" can be a cell unless a sentence has just ended.
+        let k: u64 = 0
+        while k < b.len() && b[k] >= '0' && b[k] <= '9' { k += 1 }
+        return note_number(right.text) > 0 && b[k] != '.' && (!is_space(b[k]) || ends_sentence(a))
+    }
     let i = a.len()
     while i > 0 && a[i - 1] >= '0' && a[i - 1] <= '9' { i -= 1 }
     let next = b[0] == ',' || b[0] == '.' || b[0] == ';' || b[0] == ':' || (b[0] >= 'a' && b[0] <= 'z')

@@ -94,6 +94,9 @@ fn joined(left: str, tall: f64, right: str, flat: f64) -> u64 {
 test "halves of a line join only at a raised number" {
     assert joined("on the work of Christian Suter,1", 13.0, ", we", 11.5) == 1
     assert joined("the exercise of the option price.", 11.8, "10It may", 13.4) == 1
+    assert joined("the exercise of the option price.", 11.8, "1 The next", 13.4) == 1
+    assert joined("the first column of the page", 11.5, "10 Boats", 13.0) == 2
+    assert joined("the exercise of the option price.", 11.8, "1. The next", 13.4) == 2
     assert joined("the first column of the page", 13.0, "Another column", 11.5) == 2
     assert joined("the first column of the page", 11.5, "10 boats", 13.0) == 2
 }

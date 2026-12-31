@@ -76,7 +76,7 @@ test "notes and their marks are left out, and powers stay" {
     let b = Book.new(64)
     read_markup(mut b, "<p>Rain<a epub:type='noteref' href='#n'>7</a> fell<sup><a href='#x'>12</a></sup> on<a href='#y'><sup>*</sup></a> 10<sup>6</sup> <a href='#z'>1914</a> boats.</p><aside epub:type='footnote'><p>See p. 4.</p></aside><p class='footnote'>Ibid.</p><p>Sun.</p>")?
     assert b.blocks.len() == 2
-    assert b.block_text(0)? == "Rain fell on 106 1914 boats."
+    assert b.block_text(0)? == "Rain fell on 10\u{2076} 1914 boats."
 }
 
 test "listings and data tables are left out, verse and a bill stay" {
@@ -131,4 +131,25 @@ test "text between two rules is not front matter" {
     }
     let b = read_markdown("---\ntitle: Rain\ntags:\n- sea\nPublish date: 2020\nabout: |\n  Wet.\n---\nSun.\n")?
     assert b.title == "Rain" && b.blocks.len() == 1
+}
+
+test "raised digits are a power after a value and a note after a word" {
+    let b = Book.new(256)
+    read_markup(mut b, "<p>So <i>y</i><sup>2</sup><b>w</b><sup>T</sup><b>x</b> is 10<sup>12</sup> m<span class='gx_sup'>3</span>.</p><p>Rain fell<sup>12</sup> here.<span class='gx_sup'>3</span></p><div class='gx_footnote'><p>3. Ibid.</p></div>")?
+    assert b.block_text(0)? == "So y\u{b2}w\u{1d40}x is 10\u{b9}\u{b2} m\u{b3}."
+    assert b.block_text(1)? == "Rain fell here."
+    assert b.blocks.len() == 2
+}
+
+test "decimals, hundreds and Greek letters take a power, and years do not" {
+    let b = Book.new(256)
+    read_markup(mut b, "<p>2.5<sup>3</sup> + 100<sup>2</sup> + \u{3b1}<sup>2</sup></p><p>In 1914<sup>2</sup> the \u{3bb}\u{3cc}\u{3b3}\u{3bf}<sup>3</sup> fell.<sup>4</sup></p>")?
+    assert b.block_text(0)? == "2.5\u{b3} + 100\u{b2} + \u{3b1}\u{b2}"
+    assert b.block_text(1)? == "In 1914 the \u{3bb}\u{3cc}\u{3b3}\u{3bf} fell."
+}
+
+test "a numbered section or a year takes a note" {
+    let b = Book.new(256)
+    read_markup(mut b, "<p>Section 2.5<sup>3</sup> is from AD 1000<sup>2</sup> on. There are 100<sup>10</sup> ways.</p>")?
+    assert b.block_text(0)? == "Section 2.5 is from AD 1000 on. There are 100\u{b9}\u{2070} ways."
 }

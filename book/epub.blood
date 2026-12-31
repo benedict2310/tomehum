@@ -39,6 +39,34 @@ fn resolve(base: str, href: str) -> str {
     std.text.join(parts, "/")
 }
 
+fn little(data: [u8], at: u64, bytes: u64) -> u64 {
+    let v: u64 = 0
+    for i in 0..bytes { if at + i < data.len() { v |= data[at + i].to_u64() << (i * 8) } }
+    v
+}
+
+/// Opens a zip. Some shops' tools set a flag, 16, that was reserved long ago and means nothing for how the files are packed.
+fn open_zip(data: [u8]) -> zip.Archive fails { zip.Error } {
+    zip.Archive.from_bytes(data) catch {
+        zip.Error.Unsupported { feature: .EnhancedDeflate } => {
+            let plain = data.to_vec()
+            // The list of files is named at the end, before a comment.
+            let end = data.len().saturating_sub(22)
+            while end > 0 && little(data, end, 4) != 0x06054B50 { end -= 1 }
+            let at = little(data, end + 16, 4)
+            for _ in 0..little(data, end + 10, 2) {
+                let file = little(data, at + 42, 4)
+                if little(data, at, 4) != 0x02014B50 || little(data, file, 4) != 0x04034B50 { break }
+                plain[at + 8] &= 0xEF
+                plain[file + 6] &= 0xEF
+                at += 46 + little(data, at + 28, 2) + little(data, at + 30, 2) + little(data, at + 32, 2)
+            }
+            zip.Archive.from_bytes(plain)?
+        }
+        _ => ?
+    }
+}
+
 fn package_path(data: [u8]) -> str fails { xml.Error } {
     let sc = xml.Scanner.new()
     sc.try_push(data)?
@@ -195,6 +223,7 @@ fn Book.name_section(mut b: Book, title: str, block: u64) {
         }
         if k + 1 < b.blocks.len() && letters_key("$text${std.text.lower(std.text.from_utf8_lossy(all[b.blocks[k + 1].start..b.blocks[k + 1].end]))}") == want {
             b.blocks[k].kind = .Heading
+            b.blocks[k + 1].kind = .Heading
             return
         }
     }
@@ -228,7 +257,7 @@ fn read_file(mut book: Book, page: [u8], path: str, contents: Vec<Entry>, opens:
         let from = block_of(spots, e.spot, before)
         let to = if n + 1 < here.len() { block_of(spots, contents[here[n + 1]].spot, before) } else { book.blocks.len() }
         last = if is_aside(std.text.lower(e.title.trim())) { .Aside } else { .Unsaid }
-        for k in from..std.num.max(from, to) { if book.blocks[k].place == .Unsaid || last == .Unsaid && book.blocks[k].place == place { book.blocks[k].place = last } }
+        for k in from..std.num.max(from, to) { if last == .Aside || book.blocks[k].place == .Unsaid || last == .Unsaid && book.blocks[k].place == place { book.blocks[k].place = last } }
         book.name_section(e.title.trim(), from)
     }
     last
@@ -236,7 +265,7 @@ fn read_file(mut book: Book, page: [u8], path: str, contents: Vec<Entry>, opens:
 
 pub fn read_epub(data: [u8]) -> Book fails { Unreadable } {
     try {
-        let zipped = zip.Archive.from_bytes(data)?
+        let zipped = open_zip(data)?
         let opts = zip.Options {}
         if zipped.find("META-INF/encryption.xml") is .Some(_) && zipped.find("META-INF/rights.xml") is .Some(_) {
             fail Unreadable { why: "This EPUB is copy-protected, so its text can't be read." }

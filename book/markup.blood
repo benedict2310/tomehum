@@ -90,6 +90,12 @@ fn has_word_of(s: str, words: [str]) -> bool {
 }
 
 const NOTES: [str; 9] = ["annotation", "footnote", "footnotes", "endnote", "endnotes", "rearnote", "rearnotes", "doc-footnote", "doc-endnote"]
+/// Shops' own class names put a prefix first, as in "gtxt_footnote".
+fn is_note_class(class: str) -> bool {
+    for w in class.split_whitespace() { if w.ends_with("_footnote") || w.ends_with("-footnote") || w.ends_with("_endnote") || w.ends_with("-endnote") { return true } }
+    has_word_of(class, NOTES)
+}
+
 const NOTE_MARKS: [str; 4] = ["noteref", "doc-noteref", "annoref", "footnote-ref"]
 const CODE: [str; 8] = ["code", "highlight", "snippet", "listing", "programlisting", "screen", "sourcecode", "prettyprint"]
 
@@ -121,6 +127,67 @@ fn is_note_mark(s: [u8]) -> bool {
         if c >= 0xC3 && c != 0xE2 { return false }
     }
     seen > 0 && s.len() <= 8
+}
+
+fn is_raised(class: str) -> bool {
+    for w in class.split_whitespace() { if w == "sup" || w == "super" || w == "superscript" || w.ends_with("_sup") || w.ends_with("-sup") { return true } }
+    false
+}
+
+/// Whether raised letters after `s` are a power, as in "x", "10", "cm" or "(a.b)", and not the mark of a note.
+fn takes_power(s: [u8]) -> bool {
+    let n = s.len()
+    if n == 0 { return false }
+    if s[n - 1] == ')' {
+        let i = n - 1
+        while i > 0 && s[i] != '(' && n - i < 16 { i -= 1 }
+        // "(see above)" is words.
+        let letters: u64 = 0
+        for k in i..n {
+            letters = if std.text.is_ascii_alpha(s[k]) { letters + 1 } else { 0 }
+            if letters > 3 { return false }
+        }
+        return s[i] == '('
+    }
+    // One Greek letter is a value. More of them are a word.
+    if n > 1 && (s[n - 2] == 0xCE || s[n - 2] == 0xCF) { return n == 2 || !(std.text.is_ascii_alnum(s[n - 3]) || s[n - 3] >= 0x80) || powered(s[0..n - 2]).len() < n - 2 }
+    let i = n
+    while i > 0 && std.text.is_ascii_alnum(s[i - 1]) { i -= 1 }
+    let word = s[i..n]
+    if word.len() == 0 { return false }
+    if is_number(std.text.from_utf8_lossy(word)) {
+        let from = i
+        while from > 0 && (s[from - 1] == '.' || (s[from - 1] >= '0' && s[from - 1] <= '9')) { from -= 1 }
+        if from == i && word.len() < 3 { return true }
+        // A year or a count takes a note, and so do "Section 2.5" and "AD 1000".
+        if s[from] == '.' || (from == i && std.text.from_utf8_lossy(word).trim_matches("0") != "1") { return false }
+        let k = from
+        while k > 0 && s[k - 1] == ' ' { k -= 1 }
+        let end = k
+        while k > 0 && std.text.is_ascii_alpha(s[k - 1]) { k -= 1 }
+        return end - k < 2 || !(s[k] >= 'A' && s[k] <= 'Z')
+    }
+    for f in ["sin", "cos", "tan", "log"] { if word == std.bytes.of_str(f) { return true } }
+    // The letter before may have an accent.
+    word.len() < 3 && !(i > 0 && s[i - 1] >= 0x80 && powered(s[0..i]).len() == i) && word != std.bytes.of_str("I")
+}
+
+const POWERS: [str; 10] = ["\u{2070}", "\u{b9}", "\u{b2}", "\u{b3}", "\u{2074}", "\u{2075}", "\u{2076}", "\u{2077}", "\u{2078}", "\u{2079}"]
+
+/// Ends raised letters that began at `from`: writes a power with raised digits, and drops the number of a note.
+fn raise(mut book: Book, start: u64, from: u64) {
+    let said = std.text.from_utf8_lossy(book.text.view_range(from, book.text.len())).trim().clone()
+    let math = takes_power(book.text.view_range(start, from))
+    if said == "T" && math {
+        book.text.truncate(from)
+        book.text.push_str("\u{1d40}")
+    } else if is_number(said) && said.len() < 4 && from > start {
+        book.text.truncate(from)
+        if math {
+            let digits: [u8] = said
+            for d in digits { book.text.push_str(POWERS[(d - '0').to_u64()]) }
+        }
+    }
 }
 
 /// A table that is open: where it began and what it has held so far.
@@ -205,6 +272,9 @@ pub fn read_section(mut book: Book, data: [u8], ids: Map<str, bool>, place: Plac
     let link: Option<u64> = .None
     let raised: u64 = 0
     let lifted = false
+    // Where raised letters began, and whether a span raised them.
+    let power: Option<u64> = .None
+    let span = false
     // The open paragraph is a note.
     let mute = false
     let i: u64 = 0
@@ -250,7 +320,7 @@ pub fn read_section(mut book: Book, data: [u8], ids: Map<str, bool>, place: Plac
         }
         let types = if closing || inside.len() < 6 { "" } else { "${attribute(inside, "epub:type")} ${attribute(inside, "role")}" }
         let class = if closing || inside.len() < 6 || !(holds(tag) || tag == "p" || tag == "pre") { "" } else { std.text.ascii_lower_str(attribute(inside, "class")) }
-        let note = !closing && ((holds(tag) && tag != "body" && (has_word_of(types, NOTES) || has_word_of(class, NOTES))))
+        let note = !closing && ((holds(tag) && tag != "body" && (has_word_of(types, NOTES) || is_note_class(class))))
         if silent(tag) || note {
             if breaks(tag) {
                 book.shut(start, kind, place_now(held, place))
@@ -276,6 +346,13 @@ pub fn read_section(mut book: Book, data: [u8], ids: Map<str, bool>, place: Plac
             }
             continue
         }
+        // Some shops' books raise letters by a class instead.
+        let lifts = tag == "sup" || (tag == "span" && (!closing && is_raised(attribute(inside, "class")) || closing && span))
+        if lifts && !alone {
+            span = tag == "span" && !closing
+            if closing && power is .Some(from) && from >= start && from <= book.text.len() { raise(mut book, start, from) }
+            power = if closing { .None } else { .Some(book.text.len()) }
+        }
         if tag == "sup" {
             if closing { raised = raised.saturating_sub(1) } else if !alone { raised += 1 }
             lifted = true
@@ -299,7 +376,7 @@ pub fn read_section(mut book: Book, data: [u8], ids: Map<str, bool>, place: Plac
         if tag == "code" && !closing && listing is .Some(_) { code = true }
         if breaks(tag) {
             if mute { book.text.truncate(start) }
-            mute = tag == "p" && !closing && has_word_of(class, NOTES)
+            mute = tag == "p" && !closing && is_note_class(class)
             book.shut(start, kind, place_now(held, place))
             start = book.text.len()
             link = .None

@@ -135,3 +135,67 @@ test "verse under small Roman numbers stays" {
     for n in ["i", "ii", "iii", "iv", "v", "vi"] { text = "$text$n\n\nThe tide of night $n\n\n" }
     assert from_lines(text).lines.len() == 12
 }
+
+test "comparisons stay, tags and addresses go" {
+    assert said("x<3, y \u{2264} 0, i > n") == "x < 3, y \u{2264} 0, i > n"
+    assert said("the <option> tag, <tom@example.com>, File > Save") == "the option tag, tom@example.com, File Save"
+}
+
+test "a note number glued to a sentence goes" {
+    assert said("the whole system.14 Rain fell,1 he said.\u{201d}2") == "the whole system. Rain fell, he said.\u{201d}"
+    assert said("vol.2 has 3.14 and 1,805 pages, version.10a") == "vol.2 has 3.14 and 1,805 pages, version.10a"
+}
+
+fn page_of(kind: Kind, text: str, mut b: Book) {
+    let at = b.text.len()
+    b.text.push_str(text)
+    b.shut(at, kind, .Unsaid)
+}
+
+test "after a title page that the book calls its start comes the author's introduction" {
+    let b = Book.new(4096)
+    b.title = "The Quay (Rain Classics)"
+    page_of(.Heading, "THE QUAY", mut b)
+    page_of(.Paragraph, "Rain Press, Harbour Street", mut b)
+    page_of(.Heading, "Acknowledgements", mut b)
+    for _ in 0..3 { page_of(.Paragraph, PROSE, mut b) }
+    page_of(.Heading, "Introduction", mut b)
+    for _ in 0..16 { page_of(.Paragraph, PROSE, mut b) }
+    page_of(.Heading, "Contents", mut b)
+    for k in 1..12 {
+        page_of(.Heading, "Chapter $k", mut b)
+        for _ in 0..16 { page_of(.Paragraph, PROSE, mut b) }
+    }
+    b.opens = .Some(0)
+    let s = clean(b)
+    assert s.line_text(s.first) == "Introduction"
+    assert s.line_text(s.first + 17) == "Chapter 1"
+}
+
+fn placed(kind: Kind, place: Place, text: str, mut b: Book) {
+    let at = b.text.len()
+    b.text.push_str(text)
+    b.shut(at, kind, place)
+}
+
+test "one loose paragraph after the notes does not bring them back" {
+    for last in [PROSE, "Follow us"] {
+        let b = Book.new(4096)
+        placed(.Heading, .Body, "Chapter 1", mut b)
+        for _ in 0..9 { placed(.Paragraph, .Body, PROSE, mut b) }
+        placed(.Paragraph, .Aside, "3. Ibid. $PROSE", mut b)
+        placed(.Paragraph, .Body, last, mut b)
+        let s = clean(b)
+        assert s.end == 10
+    }
+}
+
+test "a number in the contents list is not the first chapter's" {
+    let b = Book.new(4096)
+    placed(.Heading, .Aside, "12", mut b)
+    placed(.Heading, .Body, "The Quay", mut b)
+    for _ in 0..9 { placed(.Paragraph, .Body, PROSE, mut b) }
+    b.opens = .Some(1)
+    let s = clean(b)
+    assert s.line_text(s.first) == "The Quay"
+}

@@ -110,6 +110,39 @@ fn dash_at(s: [u8], at: u64) -> u64 {
     0
 }
 
+/// Signs of formulas in words. Cleanup keeps these signs only between two values.
+const SIGNS: [(str, str); 6] = [
+    ("\u{2264}", "is at most"), ("\u{2265}", "is at least"), ("\u{2260}", "is not"), ("\u{2248}", "is about"), ("<", "is less than"), (">", "is greater than")
+]
+/// Raised digits after a value, and the raised T of a turned matrix.
+const RAISED: [(str, str); 10] = [
+    ("\u{2070}", "0"), ("\u{b9}", "1"), ("\u{b2}", "2"), ("\u{b3}", "3"), ("\u{2074}", "4"), ("\u{2075}", "5"), ("\u{2076}", "6"), ("\u{2077}", "7"), ("\u{2078}", "8"), ("\u{2079}", "9")
+]
+
+/// The words for the sign or power at `i`, and where it ends.
+fn formula_at(s: [u8], i: u64) -> Option<(str, u64)> {
+    let rest = s[i..s.len()]
+    for (sign, words) in SIGNS { if rest.starts_with(std.bytes.of_str(sign)) { return .Some((words.clone(), i + sign.len())) } }
+    if rest.starts_with(std.bytes.of_str("\u{1d40}")) { return .Some((" transpose ", i + 3)) }
+    let digits = ""
+    let at = i
+    let more = true
+    while more {
+        more = false
+        for (sign, digit) in RAISED {
+            if s[at..s.len()].starts_with(std.bytes.of_str(sign)) {
+                digits = "$digits$digit"
+                at += sign.len()
+                more = true
+                break
+            }
+        }
+    }
+    if digits == "" { return .None }
+    let tail = if at < s.len() && is_word(s[at]) { " " } else { "" }
+    .Some((if digits == "2" { " squared$tail" } else if digits == "3" { " cubed$tail" } else { " to the power of $digits$tail" }, at))
+}
+
 pub fn spoken(s: [u8], heading: bool) -> str {
     let out = std.bytes.Bytes.new()
     let saint: [u8] = "St"
@@ -117,13 +150,19 @@ pub fn spoken(s: [u8], heading: bool) -> str {
     let before: std.Range = 0..0
     let i: u64 = 0
     while i < s.len() {
+        if (s[i] >= 0x80 || s[i] == '<' || s[i] == '>') && formula_at(s, i) is .Some((words, past)) {
+            out.push_str(words)
+            before = i..i
+            i = past
+            continue
+        }
         if !is_word(s[i]) {
             out.push_byte(s[i])
             i += 1
             continue
         }
         let end = i
-        while end < s.len() && is_word(s[end]) && s[end] != 0xE2 { end += 1 }
+        while end < s.len() && is_word(s[end]) && s[end] != 0xE2 && (s[end] < 0x80 || formula_at(s, end) is .None) { end += 1 }
         if end == i {
             // Curly quotes and dashes: their other bytes look like letters.
             let past = std.num.min(i + 3, s.len())

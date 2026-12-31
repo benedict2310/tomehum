@@ -183,6 +183,61 @@ fn scalar(b: [u8]) -> u32 {
     v
 }
 
+/// `s` without the raised digits and T at its end.
+fn powered(s: [u8]) -> [u8] {
+    let n = s.len()
+    loop {
+        if n > 1 && s[n - 2] == 0xC2 && (s[n - 1] == 0xB9 || s[n - 1] == 0xB2 || s[n - 1] == 0xB3) { n -= 2 }
+        else if n > 2 && s[n - 3] == 0xE2 && s[n - 2] == 0x81 && s[n - 1] >= 0xB0 && s[n - 1] <= 0xB9 { n -= 3 }
+        else if n > 2 && s[n - 3] == 0xE1 && s[n - 2] == 0xB5 && s[n - 1] == 0x80 { n -= 3 }
+        else { return s[0..n] }
+    }
+}
+
+/// Whether the sign from `i` to `end` stands between two values, as in "x < 3".
+fn relates(raw: [u8], i: u64, end: u64) -> bool {
+    let a = i
+    while a > 0 && raw[a - 1] == ' ' { a -= 1 }
+    let b = end
+    while b < raw.len() && raw[b] == ' ' { b += 1 }
+    if a == 0 || b >= raw.len() { return false }
+    let left = raw[a - 1]
+    let right = raw[b]
+    (std.text.is_ascii_alnum(left) || left == ')' || left >= 0x80 && left < 0xC0) && (std.text.is_ascii_alnum(right) || right == '-' || right == '(' || right == 0xCE || right == 0xCF)
+}
+
+/// The same for `<` or `>` at `i`, which also stand around tags, addresses and "<your name>".
+fn compares(raw: [u8], i: u64) -> bool {
+    if !relates(raw, i, i + 1) || raw[i + 1] == '-' { return false }
+    let spaced = raw[i + 1] == ' '
+    if spaced != (raw[i - 1] == ' ') || (!spaced && std.text.is_ascii_alpha(raw[i + 1])) { return false }
+    for k in i.saturating_sub(40)..i { if raw[k] == '<' && (raw[k + 1] == '/' || std.text.is_ascii_alpha(raw[k + 1])) { return false } }
+    // A value is short. Between longer words the sign is an arrow or a quote.
+    let a = if spaced { i - 1 } else { i }
+    let from = a
+    while from > 0 && raw[from - 1] != ' ' { from -= 1 }
+    let b = if spaced { i + 2 } else { i + 1 }
+    let to = b
+    while to < raw.len() && raw[to] != ' ' { to += 1 }
+    a - from < 3 || to - b < 3 || (raw[b] >= '0' && raw[b] <= '9')
+}
+
+/// The digits at `i` that mark a note, glued to the end of a sentence as in "the whole system.14 Rain", or 0.
+fn glued_mark(raw: [u8], i: u64) -> u64 {
+    let n = raw.len()
+    let end = i
+    while end < n && raw[end] >= '0' && raw[end] <= '9' { end += 1 }
+    if end - i > 3 || raw[i] == '0' || (end < n && raw[end] != ' ') { return 0 }
+    let k = i
+    if k > 3 && raw[k - 1] == 0x9D && raw[k - 2] == 0x80 { k -= 3 } else if k > 1 && raw[k - 1] == '"' { k -= 1 }
+    if k == 0 || !(raw[k - 1] == '.' || raw[k - 1] == ',' || raw[k - 1] == ';' || raw[k - 1] == '?' || raw[k - 1] == '!') { return 0 }
+    k -= 1
+    let word = k
+    while word > 0 && raw[word - 1] >= 'a' && raw[word - 1] <= 'z' { word -= 1 }
+    // Short words are abbreviations, as in "vol.2".
+    if k - word >= 4 { end - i } else { 0 }
+}
+
 /// Copies `raw` without marks a narrator would not say.
 fn speakable(mut out: std.bytes.Bytes, raw: [u8]) {
     let start = out.len()
@@ -199,7 +254,21 @@ fn speakable(mut out: std.bytes.Bytes, raw: [u8]) {
                 continue
             }
         }
+        if c >= '1' && c <= '9' && i > 0 && raw[i - 1] != ' ' {
+            let mark = glued_mark(raw, i)
+            if mark > 0 {
+                i += mark
+                continue
+            }
+        }
         if c < 0x80 {
+            if (c == '<' || c == '>') && compares(raw, i) {
+                push_space(mut out, start)
+                out.push_byte(c)
+                push_space(mut out, start)
+                i += 1
+                continue
+            }
             match c {
                 '_' | '#' | '|' | '~' | '^' | '\\' | '<' | '>' | '{' | '}' | '[' | ']' | '`' => ()
                 ' ' | '\t' | '\n' | '\r' => push_space(mut out, start)
@@ -221,7 +290,12 @@ fn speakable(mut out: std.bytes.Bytes, raw: [u8]) {
         match code {
             0xA0 | 0x202F | 0x2028 | 0x2029 | 0x3000 => push_space(mut out, start)
             0xAD | 0xFEFF | 0xFFFD | 0xA9 | 0xAE | 0x2122 | 0xB6 | 0xA7 | 0x2020 | 0x2021 | 0x2022 => ()
-            0xB9 | 0xB2 | 0xB3 => ()
+            0xB9 | 0xB2 | 0xB3 => if takes_power(powered(raw[0..i])) { out.push_bytes(raw[i..i + width]) }
+            0x2264 | 0x2265 | 0x2260 | 0x2248 => if relates(raw, i, i + width) {
+                push_space(mut out, start)
+                out.push_bytes(raw[i..i + width])
+                push_space(mut out, start)
+            }
             0xFB00 => out.push_str("ff")
             0xFB01 => out.push_str("fi")
             0xFB02 => out.push_str("fl")
@@ -230,7 +304,7 @@ fn speakable(mut out: std.bytes.Bytes, raw: [u8]) {
             _ => {
                 let hidden = (code >= 0x200B && code <= 0x200F) || (code >= 0x202A && code <= 0x202E)
                 let ornament = (code >= 0x2190 && code <= 0x2BFF) || (code >= 0xE000 && code <= 0xF8FF)
-                let raised = code >= 0x2070 && code <= 0x2079
+                let raised = code >= 0x2070 && code <= 0x2079 && !takes_power(powered(raw[0..i]))
                 if !hidden && !ornament && !raised { out.push_bytes(raw[i..i + width]) }
             }
         }
@@ -302,9 +376,24 @@ pub fn clean(book: Book) -> Script {
         script.lines.push(Line { role: if heads { .Chapter } else { .Prose }, start, end, source: i, place: b.place })
     }
     drop_contents(mut script, book, known, run, true)
-    script.first = find_start(script, book)
+    script.first = with_number_above(script, find_start(script, book))
     script.end = find_end(script)
+    drop_lone_contents(mut script)
     script
+}
+
+/// A contents list whose entries are gone can leave its heading behind.
+fn drop_lone_contents(mut s: Script) {
+    let i = s.first
+    while i + 1 < s.end && s.lines[i].start * 10 < s.text.len() {
+        let low = std.text.lower(s.line_text(i)).trim_matches(".: ")
+        if s.lines[i].role == .Chapter && s.lines[i + 1].role == .Chapter && (low == "contents" || low == "table of contents") {
+            let _ = s.lines.remove(i) catch { _ => return }
+            s.end -= 1
+            continue
+        }
+        i += 1
+    }
 }
 
 /// Removes a table of contents from the lines after `run`. Unless the book
@@ -444,6 +533,7 @@ fn find_start(s: Script, book: Book) -> u64 {
     let title = book.title.clone()
     let said = opening(s, book)
     if said is .Some(i) && starts_text(s, i, title) { return i }
+    if said is .Some(from) && author_opens(s, from) is .Some(i) { return i }
     let size = s.text.len()
     let named: Option<u64> = .None
     let prose: Option<u64> = .None
@@ -475,7 +565,7 @@ fn find_start(s: Script, book: Book) -> u64 {
             if middle is .None { middle = .Some(i) }
             continue
         }
-        if letters_key(low) == letters_key(title) || low.ends_with("edition") || !opens_prose(s, i) {
+        if is_title(low, title) || low.ends_with("edition") || !opens_prose(s, i) {
             if loose is .None { loose = .Some(i) }
         } else if starts_any(low, ["preface", "foreword"]) {
             if preface is .None { preface = .Some(i) }
@@ -502,13 +592,33 @@ fn opening(s: Script, book: Book) -> Option<u64> {
     .None
 }
 
+/// The introduction or preface between a title page that the book calls its start and the first chapter.
+fn author_opens(s: Script, from: u64) -> Option<u64> {
+    for i in from..s.lines.len() {
+        let line = s.lines[i]
+        if line.start * 10 > s.text.len() { break }
+        if line.role != .Chapter || line.place == .Aside { continue }
+        let low = std.text.lower(s.line_text(i))
+        if starts_any(low, ["introduction", "preface", "author's note", "author\u{2019}s note", "author's preface", "author\u{2019}s preface"]) && !low.contains(" by ") && told_after(s, i) >= CHAPTER_SIZE { return .Some(i) }
+        if names_chapter(low) && opens_book(low) && reads_as_prose(s, i) { break }
+    }
+    .None
+}
+
+/// Shops add to titles, as in "Rain (Quay Classics)", and title pages leave out what follows a colon.
+fn is_title(line: str, title: str) -> bool {
+    let key = letters_key(line)
+    let all: [u8] = title
+    key == letters_key(all) || key == letters_key(all[0..find_byte(all, 0, '(')]) || key == letters_key(all[0..find_byte(all, 0, ':')])
+}
+
 /// Many books point at their title page or licence instead. Then the text starts somewhere after it.
 fn starts_text(s: Script, i: u64, title: str) -> bool {
     let line = s.lines[i]
     if line.place == .Aside { return false }
     if line.role == .Prose { return line.end - line.start >= LONG && !is_legal(s, i) }
     let low = std.text.lower(s.line_text(i))
-    !starts_any(low, FRONT) && !is_aside(low) && letters_key(s.line_text(i)) != letters_key(title) && leads_to_prose(s, i)
+    !starts_any(low, FRONT) && !is_aside(low) && !is_title(s.line_text(i), title) && leads_to_prose(s, i)
 }
 
 /// This much text under a new heading after the notes is a chapter again.
@@ -551,7 +661,8 @@ fn find_end(s: Script) -> u64 {
         }
         if !head && !turned { continue }
         if end is .Some(_) && !sold && line.place != .Aside {
-            let back = is_ending(low) || (turned && line.place == .Body)
+            // A publisher's advert can call itself an appendix, but has no paragraphs.
+            let back = is_ending(low) || (turned && line.place == .Body && (names_chapter(low) || told_after(s, i) > 0))
             if !back && !again {
                 if seen.contains(key) || (names_chapter(low) && opens_book(low)) { again = true } else { back = told_after(s, i) >= CHAPTER_SIZE }
             }
@@ -684,8 +795,15 @@ fn after_listing(s: Script, at: u64) -> u64 {
 fn with_heading_above(s: Script, i: u64, title: str) -> u64 {
     if i == 0 || s.lines[i - 1].role != .Chapter { return i }
     let above = s.line_text(i - 1)
-    if starts_any(std.text.lower(above), FRONT) || letters_key(std.bytes.of_str(above)) == letters_key(std.bytes.of_str(title)) { return i }
+    if starts_any(std.text.lower(above), FRONT) || is_title(above, title) { return i }
     i - 1
+}
+
+/// A chapter's title alone can look like the start when its number has the line above.
+fn with_number_above(s: Script, i: u64) -> u64 {
+    if i == 0 || s.lines[i - 1].role != .Chapter || s.lines[i - 1].place == .Aside { return i }
+    let above = std.text.lower(s.line_text(i - 1)).trim_matches("[]. ")
+    if is_roman(above) || is_number(above) { i - 1 } else { i }
 }
 
 fn is_legal(s: Script, i: u64) -> bool {

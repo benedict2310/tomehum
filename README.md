@@ -35,3 +35,19 @@ sh check.sh          # checks, lint and tests
 ```
 
 `kit/` is BloodKit with accented text, file drop, background callbacks, the space key, 3D books with printed covers and lit cards added. Its licence is in `third_party/`.
+
+## In a browser
+
+`web/` is Audibook as a web page. It reads books with the same Blood code as the Mac app, compiled to WebAssembly, and speaks them with the fast voice.
+
+```sh
+sh web/build.sh      # build/web; also needs Node and wasm-ld (brew install lld)
+```
+
+`build/web` is plain files for any web server. Browsers want HTTPS for it, except on `localhost`. Try it with `python3 -m http.server -d build/web`.
+
+- Books, audio and your place stay in the browser. The page and its voice, which comes from Hugging Face, are downloaded once; after that it works offline.
+- A service worker adds the headers that WebAssembly threads need, so the server doesn't have to.
+- "Save audiobook" downloads the same chaptered M4B. A browser that can't make AAC sound uses Opus, which Apple's apps don't play.
+- PDFs go through PDF.js instead of PDFKit, so a few words can differ from the Mac app. In books with many listings it's more.
+- The graphics chip speaks where the browser offers it; otherwise the processor does. On an M4 Pro, that is about 95 and 13 times faster than listening.

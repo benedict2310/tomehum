@@ -106,12 +106,3 @@ pub fn Voice.speak(mut v: Voice, text: str, seed: u64) -> Vec<f32> needs { Speec
         v.room[0..sink.used].to_vec()
     }
 }
-
-/// Silence after a piece, in samples.
-pub fn rest_samples(rest: Rest, rate: u64) -> u64 {
-    match rest {
-        .Sentence => rate / 5
-        .Paragraph => rate / 2
-        .Chapter => rate
-    }
-}

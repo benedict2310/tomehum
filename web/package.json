@@ -1,0 +1,10 @@
+{
+  "name": "audibook-web",
+  "private": true,
+  "type": "module",
+  "description": "What the browser version of Audibook brings along: the voice's runtime and a PDF reader.",
+  "dependencies": {
+    "pdfjs-dist": "6.4.299",
+    "phonon-tts": "0.10.2"
+  }
+}

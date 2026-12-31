@@ -79,12 +79,6 @@ pub fn Card.read(id: str, said: str) -> Option<Card> {
     })
 }
 
-pub fn book_id(data: [u8]) -> str {
-    let h = std.hash.Blake3.new()
-    h.update(data)
-    short_hex(h.finish())
-}
-
 fn Library.folder(l: Library, id: str) -> str { "${l.root}/books/$id" }
 pub fn Library.book(l: Library, c: Card) -> str { "${l.folder(c.id)}/${c.file}" }
 
@@ -193,17 +187,6 @@ pub fn Library.audiobook_path(l: Library, c: Card) -> str needs { std.sys.Fs } f
         copy += 1
     }
     to
-}
-
-/// `title` as Finder can show it.
-pub fn file_name(title: str) -> str {
-    let name = std.text.replace(std.text.replace(title, "/", "-"), ":", "-")
-    let bytes: [u8] = name
-    let from: u64 = 0
-    while from < bytes.len() && (bytes[from] == '.' || bytes[from] == ' ') { from += 1 }
-    let to = std.num.min(bytes.len(), from + 150)
-    while to > from && !std.text.is_char_boundary(name, to) { to -= 1 }
-    if from == to { "Audiobook" } else { std.text.from_utf8_lossy(bytes[from..to]) }
 }
 
 /// Opens Finder with the file selected.

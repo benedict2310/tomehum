@@ -1,6 +1,21 @@
 /// Finds the picture on a book's cover. What it returns is the picture's file as the book holds it.
 namespace bloodbook
 
+/// Smaller pictures are logos and ornaments.
+const SMALLEST: u64 = 120
+
+/// Whether a picture this size can be a cover.
+pub fn has_cover_shape(w: u64, h: u64) -> bool { w >= SMALLEST && h >= SMALLEST && w <= h * 2 && h <= w * 3 }
+
+/// Whether page one of a PDF is a cover: mostly picture or colour, not letters on paper.
+/// `few` is the page as 40 by 60 pixels of four bytes, and `said` the bytes of text on it.
+pub fn looks_like_cover(said: u64, few: [u8]) -> bool {
+    if said > 600 || few.len() < 9600 { return false }
+    let paper: u64 = 0
+    for i in 0..2400 { if few[i * 4] > 215 && few[i * 4 + 1] > 215 && few[i * 4 + 2] > 200 { paper += 1 } }
+    paper < 1200
+}
+
 /// Whether `data` opens like a JPEG, PNG, GIF or WebP.
 fn is_photo(data: [u8]) -> bool {
     if data.len() < 64 { return false }

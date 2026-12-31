@@ -1,6 +1,6 @@
 namespace bloodbook
 
-/// Needs a model in `vendor/voices/en`; see the README.
+/// Needs a model in `vendor/voices/en`; `check.sh` fetches it.
 test "the voice speaks a sentence at a natural pace" {
     provide { Speech } {
         let v = Voice.open("vendor/voices/en", "en")?

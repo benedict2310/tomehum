@@ -35,12 +35,13 @@ fn pdf_cover(path: str, to: str) -> bool needs { PdfKit, bloodkit.Pictures } {
 
 fn book_cover(path: str, data: [u8], to: str) -> bool needs { PdfKit, bloodkit.Pictures, std.sys.Fs } {
     if format_of(path, data) == "PDF" { return pdf_cover(path, to) }
-    let .Some(found) = cover_of(path, data) else { return false }
-    let bytes = bloodkit.Pictures.data(bloodkit.Pictures.data_class(), found, found.len())
-    let .Some(image) = bloodkit.Pictures.image(bloodkit.Pictures.alloc(bloodkit.Pictures.image_class()), bytes) else { return false }
-    defer bloodkit.Pictures.release(image)
-    let .Some(picture) = bloodkit.picture_in(image) else { return false }
-    keep(picture, to)
+    cover_of(path, data) { found =>
+        let bytes = bloodkit.Pictures.data(bloodkit.Pictures.data_class(), found, found.len())
+        let .Some(image) = bloodkit.Pictures.image(bloodkit.Pictures.alloc(bloodkit.Pictures.image_class()), bytes) else { return false }
+        defer bloodkit.Pictures.release(image)
+        let .Some(picture) = bloodkit.picture_in(image) else { return false }
+        keep(picture, to)
+    }
 }
 
 /// Writes the cover of the book at `path` to `to`.

@@ -24,3 +24,19 @@ test "the audiobook holds its cover" {
     tape.cover = []
     assert !std.text.from_utf8_lossy(m4b_index(tape).view_of()).contains("covr")
 }
+
+test "a page takes its cover only from its own folder" {
+    provide { std.sys.Host } {
+        let root = "/tmp/bloodbook-cover-${std.sys.Process.pid()}"
+        std.sys.Fs.make_dir_all("$root/book/art")?
+        defer { let _ = try std.sys.Fs.remove_tree(root) }
+        let photo: Vec<u8> = Vec.filled(80, 7)
+        photo[0] = 0xFF
+        photo[1] = 0xD8
+        std.sys.Fs.write("$root/book/art/cover.jpg", photo)?
+        std.sys.Fs.write("$root/cover.jpg", photo)?
+        assert html_cover("$root/book/a.html", "\u{feff}<img src='art/cover.jpg'>") is .Some(_)
+        assert html_cover("$root/book/a.html", "<img src='../cover.jpg'>") is .None
+        assert html_cover("$root/book/a.html", "<img src='art/../../cover.jpg'>") is .None
+    }
+}

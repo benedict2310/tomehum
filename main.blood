@@ -127,7 +127,8 @@ fn cover_for(path: str, to: str) -> Vec<u8> needs { PdfKit, bloodkit.Pictures, s
     let folder = std.path.parent_in(std.path.host_flavor(), path) catch { std.NotFound { .. } => "." }
     let kept = "$folder/cover.jpg"
     if std.sys.Fs.exists("$folder/card")? && std.sys.Fs.exists(kept)? { return std.sys.Fs.read(kept)? }
-    let made = "$to.cover"
+    // The export writes its unfinished file to the same name.
+    let made = "$to.part"
     make_cover(path, made)?
     defer { let _ = try std.sys.Fs.remove(made) }
     std.sys.Fs.read(made)?

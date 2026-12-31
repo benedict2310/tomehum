@@ -88,6 +88,9 @@ pub fn book_id(data: [u8]) -> str {
 fn Library.folder(l: Library, id: str) -> str { "${l.root}/books/$id" }
 pub fn Library.book(l: Library, c: Card) -> str { "${l.folder(c.id)}/${c.file}" }
 
+/// The picture on the book's cover: missing until it was looked for, and empty if there is none.
+pub fn Library.cover(l: Library, id: str) -> str { "${l.folder(id)}/cover.jpg" }
+
 pub fn Library.card(l: Library, id: str) -> Option<Card> needs { std.sys.Fs } {
     let said = std.sys.Fs.read_text("${l.folder(id)}/card") catch { _ => return .None }
     Card.read(id, said)

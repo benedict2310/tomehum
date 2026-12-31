@@ -21,6 +21,8 @@ pub struct Mark {
 pub struct Tape {
     pub title: str
     pub author: str
+    /// A JPEG, or nothing.
+    pub cover: Vec<u8> = []
     pub rate: u64
     /// Bytes of each packet.
     pub sizes: Vec<u32>
@@ -252,7 +254,7 @@ fn mark_track(mut out: std.bytes.Bytes, t: Tape, ms: u64) {
     shut(mut out, trak)
 }
 
-/// `name` is four bytes. `kind` is 1 for text and 21 for a number.
+/// `name` is four bytes. `kind` is 1 for text, 13 for a JPEG and 21 for a number.
 fn tag(mut out: std.bytes.Bytes, name: [u8], kind: u64, value: [u8]) {
     if value.len() == 0 { return }
     let at = box(mut out, "")
@@ -279,6 +281,7 @@ fn tags(mut out: std.bytes.Bytes, t: Tape) {
     tag(mut out, [0xA9, 'A', 'R', 'T'], 1, t.author)
     tag(mut out, [0xA9, 'g', 'e', 'n'], 1, "Audiobook")
     tag(mut out, "stik", 21, [2])
+    tag(mut out, "covr", 13, t.cover)
     shut(mut out, ilst)
     shut(mut out, meta)
     shut(mut out, udta)
@@ -286,7 +289,7 @@ fn tags(mut out: std.bytes.Bytes, t: Tape) {
 
 /// The part that goes after the sound.
 pub fn m4b_index(t: Tape) -> std.bytes.Bytes {
-    let out = std.bytes.Bytes.with_capacity(t.sizes.len() * 4 + 65536)
+    let out = std.bytes.Bytes.with_capacity(t.sizes.len() * 4 + t.cover.len() + 65536)
     let ms = packets_ms(t, t.sizes.len())
     let moov = box(mut out, "moov")
     let mvhd = full_box(mut out, "mvhd", 1, 0)

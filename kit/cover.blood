@@ -1,0 +1,143 @@
+/// Pictures on the covers of books: read by the system, scaled to a tile and kept in one texture with a slice for each.
+namespace bloodkit
+
+const FORMAT_COLOR: u64 = 71 // RGBA8Unorm_sRGB
+const MANY_SLICES: u64 = 3 // MTLTextureType2DArray
+
+/// A tile's size in pixels. It has the shape of a book's front, and each level has half the width of the one before.
+const COVER_W: u64 = 408
+const COVER_H: u64 = 600
+const COVER_LEVELS: u64 = 4
+
+/// Covers that can be on screen at once.
+pub const COVERS: u64 = 32
+
+pub shareable extern service Pictures {
+    @objc_class("NSString") fn string_class() -> objc.ObjcClass
+    @objc_class("NSImage") fn image_class() -> objc.ObjcClass
+    @objc_class("NSData") fn data_class() -> objc.ObjcClass
+    @objc_class("NSBitmapImageRep") fn rep_class() -> objc.ObjcClass
+    @objc_class("NSDictionary") fn dictionary_class() -> objc.ObjcClass
+    @objc_class("NSNumber") fn number_class() -> objc.ObjcClass
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> Obj
+    @objc("stringWithUTF8String:") fn string(c: objc.ObjcClass, s: std.ffi.CStr) -> Obj
+    @objc("numberWithDouble:") fn number(c: objc.ObjcClass, v: f64) -> Obj
+    @objc("dictionaryWithObject:forKey:") fn dictionary(c: objc.ObjcClass, value: Obj, key: Obj) -> Obj
+    @objc("dataWithBytes:length:") fn data(c: objc.ObjcClass, @ptr bytes: [u8], n: u64) -> Obj
+    @objc("initWithData:") fn image(o: Obj, data: Obj) -> Option<Obj>
+    @objc("CGImageForProposedRect:context:hints:")
+    fn pixels(image: Obj, @ptr mut size: [objc.CgRect], context: Option<Obj>, hints: Option<Obj>) -> Option<Obj>
+    @objc("initWithCGImage:") fn rep(o: Obj, picture: Obj) -> Option<Obj>
+    @objc("representationUsingType:properties:") fn encoded(rep: Obj, kind: u64, how: Obj) -> Option<Obj>
+    @objc("writeToFile:atomically:") fn write(data: Obj, path: Obj, whole: bool) -> bool
+    fn width(picture: Obj) -> u64 = "CGImageGetWidth"
+    fn height(picture: Obj) -> u64 = "CGImageGetHeight"
+    fn colors() -> Obj = "CGColorSpaceCreateDeviceRGB"
+    fn canvas(data: Option<Obj>, w: u64, h: u64, bits: u64, row: u64, space: Obj, info: u32) -> Option<Obj> = "CGBitmapContextCreate"
+    fn canvas_pixels(canvas: Obj) -> Obj = "CGBitmapContextGetData"
+    fn snapshot(canvas: Obj) -> Option<Obj> = "CGBitmapContextCreateImage"
+    fn smooth(canvas: Obj, quality: i32) = "CGContextSetInterpolationQuality"
+    fn ink(canvas: Obj, r: f64, g: f64, b: f64, a: f64) = "CGContextSetRGBFillColor"
+    fn fill(canvas: Obj, move at: objc.CgRect) = "CGContextFillRect"
+    fn draw(canvas: Obj, move at: objc.CgRect, picture: Obj) = "CGContextDrawImage"
+    fn copy_out(@ptr mut to: [u8], from: Obj, bytes: u64) -> Obj = "memcpy"
+    fn drop(o: Obj) = "CFRelease"
+    fn release(o: Obj) = "objc_release"
+    fn push() -> Obj = "objc_autoreleasePoolPush"
+    fn pop(pool: Obj) = "objc_autoreleasePoolPop"
+}
+
+/// The picture in an `NSImage`. Drawings that have no pixels of their own get `COVER_H` times two rows.
+pub fn picture_in(image: Obj) -> Option<Obj> needs { Pictures } {
+    let size: [objc.CgRect; 1] = [objc.CgRect.new(0.0, 0.0, (COVER_W * 2).to_f64(), (COVER_H * 2).to_f64())]
+    Pictures.pixels(image, mut size, .None, .None)
+}
+
+/// `picture` on a sheet of `w` by `h` pixels, inside the box given from the bottom left. The rest is `r`, `g`, `b`.
+fn painted(picture: Obj, w: u64, h: u64, move at: objc.CgRect, r: f64, g: f64, b: f64) -> Option<Obj> needs { Pictures } {
+    let space = Pictures.colors()
+    defer Pictures.drop(space)
+    // Red first, then green, blue and a byte that is not used.
+    let .Some(sheet) = Pictures.canvas(.None, w, h, 8, w * 4, space, 5) else { return .None }
+    Pictures.ink(sheet, r, g, b, 1.0)
+    Pictures.fill(sheet, objc.CgRect.new(0.0, 0.0, w.to_f64(), h.to_f64()))
+    Pictures.smooth(sheet, 3)
+    Pictures.draw(sheet, at, picture)
+    .Some(sheet)
+}
+
+/// `picture` as rows of four bytes for each pixel, squeezed to `w` by `h` on white paper.
+pub fn sampled(picture: Obj, w: u64, h: u64) -> Vec<u8> needs { Pictures } {
+    let out: Vec<u8> = Vec.filled(w * h * 4, 255)
+    let .Some(sheet) = painted(picture, w, h, objc.CgRect.new(0.0, 0.0, w.to_f64(), h.to_f64()), 1.0, 1.0, 1.0) else { return out }
+    defer Pictures.drop(sheet)
+    let _ = Pictures.copy_out(mut out, Pictures.canvas_pixels(sheet), w * h * 4)
+    out
+}
+
+/// Saves `picture` as a JPEG no more than `tallest` pixels high. True when that worked.
+pub fn save_picture(picture: Obj, tallest: u64, path: str) -> bool needs { Pictures } {
+    let (w, h) = (Pictures.width(picture), Pictures.height(picture))
+    if w == 0 || h == 0 { return false }
+    let tall = std.num.min(h, tallest)
+    let wide = std.num.max(w * tall / h, 1)
+    let .Some(sheet) = painted(picture, wide, tall, objc.CgRect.new(0.0, 0.0, wide.to_f64(), tall.to_f64()), 1.0, 1.0, 1.0) else { return false }
+    defer Pictures.drop(sheet)
+    let .Some(flat) = Pictures.snapshot(sheet) else { return false }
+    defer Pictures.drop(flat)
+    let .Some(rep) = Pictures.rep(Pictures.alloc(Pictures.rep_class()), flat) else { return false }
+    defer Pictures.release(rep)
+    provide { std.mem.Arena } {
+        let key = std.ffi.CStr.from_str("NSImageCompressionFactor") catch { std.Malformed { .. } => return false }
+        let to = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return false }
+        let text = Pictures.string_class()
+        let how = Pictures.dictionary(Pictures.dictionary_class(), Pictures.number(Pictures.number_class(), 0.88), Pictures.string(text, key))
+        // 3 is JPEG.
+        let .Some(data) = Pictures.encoded(rep, 3, how) else { return false }
+        Pictures.write(data, Pictures.string(text, to), true)
+    }
+}
+
+fn linear(byte: u64) -> f32 { std.f32.pow(byte.to_f32() / 255.0, 2.2) }
+
+/// Puts the picture in `data` on slice `slot` for `book`. Gives back the colour of its left edge, for the spine.
+/// A picture shaped much unlike a book is shown whole, and the edge colour fills the rest.
+pub fn Gpu.set_cover(mut g: Gpu, slot: u64, data: [u8]) -> Option<Ink> needs { Metal, Pictures } fails { Broken } {
+    let pool = Pictures.push()
+    defer Pictures.pop(pool)
+    let .Some(image) = Pictures.image(Pictures.alloc(Pictures.image_class()), Pictures.data(Pictures.data_class(), data, data.len())) else { return .None }
+    defer Pictures.release(image)
+    let .Some(picture) = picture_in(image) else { return .None }
+    let few = sampled(picture, 24, 36)
+    let sum: [u64; 3] = [0, 0, 0]
+    for y in 0..36 { for x in 0..2 { for c in 0..3 { sum[c] += few[(y * 24 + x) * 4 + c].to_u64() } } }
+    for c in 0..3 { sum[c] = sum[c] / 72 }
+
+    let shape = Pictures.width(picture).to_f64() / Pictures.height(picture).to_f64()
+    let front = COVER_W.to_f64() / COVER_H.to_f64()
+    // 1 keeps the whole picture. More cuts its longer sides so the shorter ones reach the edge.
+    let off = std.num.max(shape / front, front / shape)
+    let grow = if off < 1.3 { off } else { 1.0 }
+    for level in 0..COVER_LEVELS {
+        let w = COVER_W >> level
+        let h = COVER_H >> level
+        let wide = grow * (if shape > front { w.to_f64() } else { h.to_f64() * shape })
+        let tall = wide / shape
+        let at = objc.CgRect.new((w.to_f64() - wide) * 0.5, (h.to_f64() - tall) * 0.5, wide, tall)
+        let .Some(sheet) = painted(picture, w, h, at, sum[0].to_f64() / 255.0, sum[1].to_f64() / 255.0, sum[2].to_f64() / 255.0) else { return .None }
+        defer Pictures.drop(sheet)
+        Metal.write_slice(g.covers, Region { width: w, height: h }, level, slot, Pictures.canvas_pixels(sheet), w * 4, w * h * 4)
+    }
+    .Some(Ink { r: linear(sum[0]), g: linear(sum[1]), b: linear(sum[2]), a: 1.0 })
+}
+
+fn cover_sheet(device: Obj) -> Obj needs { Metal } fails { Broken } {
+    let d = Metal.describe_texture(Metal.texture_class(), FORMAT_COLOR, COVER_W, COVER_H, false)
+    Metal.set_shape(d, MANY_SLICES)
+    Metal.set_slices(d, COVERS)
+    Metal.set_levels(d, COVER_LEVELS)
+    Metal.set_usage(d, USAGE_READ)
+    Metal.set_storage(d, STORAGE_SHARED)
+    let .Some(t) = Metal.new_texture(device, d) else { fail Broken { why: "no room for covers" } }
+    t
+}

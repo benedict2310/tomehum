@@ -85,6 +85,11 @@ pub fn Library.speak(l: Library, book: str, first: u64, end: u64, from: u64) -> 
     l.start("/usr/bin/nice", ["-n", "5", std.sys.Process.self_path()?, "--speak", book.clone(), "$first", "$end", "$from", "${std.sys.Process.pid()}", l.reader.id()])?
 }
 
+/// Looks for the cover of the book at `path`, which may be the file the reader dropped, with its pictures next to it.
+pub fn Library.find_cover(l: Library, id: str, path: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    l.start(std.sys.Process.self_path()?, ["--cover", path.clone(), l.cover(id)])?
+}
+
 pub fn Library.export(l: Library, reader: Reader, book: str, first: u64, end: u64, to: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
     l.start(std.sys.Process.self_path()?, ["--export", book.clone(), "$first", "$end", to.clone(), reader.id()])?
 }

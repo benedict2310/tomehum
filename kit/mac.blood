@@ -128,6 +128,9 @@ pub extern service Metal {
 
     @objc("texture2DDescriptorWithPixelFormat:width:height:mipmapped:")
     fn describe_texture(c: objc.ObjcClass, format: u64, w: u64, h: u64, mips: bool) -> Obj
+    @objc("setTextureType:") fn set_shape(d: Obj, kind: u64)
+    @objc("setArrayLength:") fn set_slices(d: Obj, n: u64)
+    @objc("setMipmapLevelCount:") fn set_levels(d: Obj, n: u64)
     @objc("setUsage:") fn set_usage(d: Obj, usage: u64)
     @objc("setStorageMode:") fn set_storage(d: Obj, mode: u64)
     @objc("newTextureWithDescriptor:") fn new_texture(device: Obj, d: Obj) -> Option<Obj>
@@ -139,6 +142,9 @@ pub extern service Metal {
     fn copy_back(@ptr mut to: [u8], from: Obj, bytes: u64) -> Obj = "memcpy"
     @objc("replaceRegion:mipmapLevel:withBytes:bytesPerRow:")
     fn write_texture(t: Obj, move at: Region, level: u64, pixels: Obj, row: u64)
+
+    @objc("replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:")
+    fn write_slice(t: Obj, move at: Region, level: u64, slice: u64, pixels: Obj, row: u64, all: u64)
 
     @objc("commandBuffer") fn commands(queue: Obj) -> Obj
     @objc("setTexture:") fn set_target(color: Obj, texture: Option<Obj>)

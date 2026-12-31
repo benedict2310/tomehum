@@ -5,7 +5,7 @@ pub struct Unfinished { pub missing: u64 }
 
 /// What a saved file was made of: its audio and the way files are put together, which this number counts.
 /// A file made another way is saved again.
-pub fn as_saved(sound: str) -> str { "$sound-2" }
+pub fn as_saved(sound: str) -> str { "$sound-3" }
 
 /// A chapter of the finished file, and the run it starts with.
 pub struct Opening { pub title: str, pub run: u64 }
@@ -52,7 +52,7 @@ fn joint(title: str) -> str {
 }
 
 /// Streams the audio of `runs` from `folder` to `to`. The file appears only once it is complete.
-pub fn export_m4b(reader: Reader, title: str, author: str, script: Script, pieces: Vec<Piece>, runs: Vec<Run>, folder: str, to: str)
+pub fn export_m4b(reader: Reader, title: str, author: str, move cover: Vec<u8>, script: Script, pieces: Vec<Piece>, runs: Vec<Run>, folder: str, to: str)
     needs { std.sys.Fs } fails { std.sys.IoError, Unfinished } {
     let missing: u64 = 0
     for run in runs { if !std.sys.Fs.exists(audio_path(folder, run))? { missing += 1 } }
@@ -61,7 +61,7 @@ pub fn export_m4b(reader: Reader, title: str, author: str, script: Script, piece
     let part = "$to.part"
     let fd = std.sys.Fs.open(part, .ReadWriteCreateTrunc)?
     defer { let _ = try std.sys.Fs.close(fd) }
-    let tape = Tape { title: title.clone(), author: author.clone(), rate: reader.rate().to_u64(), sizes: [], chunks: [], marks: [] }
+    let tape = Tape { title: title.clone(), author: author.clone(), cover, rate: reader.rate().to_u64(), sizes: [], chunks: [], marks: [] }
     let head = m4b_head()
     std.sys.Fs.write_all(fd, head.view_of())?
     let body = head.len()

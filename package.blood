@@ -42,6 +42,12 @@ Package {
             "PDFDocument", "fileURLWithPath:", "initWithURL:", "isLocked", "pageCount", "pageAtIndex:", "string",
             "outlineRoot", "numberOfChildren", "childAtIndex:", "label", "destination", "page", "indexForPage:",
             "selectionForRange:", "boundsForPage:", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",
+            // Covers
+            "NSImage", "NSData", "NSBitmapImageRep", "NSDictionary", "numberWithDouble:", "dictionaryWithObject:forKey:",
+            "dataWithBytes:length:", "initWithData:", "CGImageForProposedRect:context:hints:", "initWithCGImage:",
+            "representationUsingType:properties:", "writeToFile:atomically:", "CGImageGetWidth", "CGImageGetHeight",
+            "CGColorSpaceCreateDeviceRGB", "CGBitmapContextCreateImage", "CGContextSetInterpolationQuality",
+            "CGContextSetRGBFillColor", "CGContextFillRect", "CGContextDrawImage", "thumbnailOfSize:forBox:",
             // Voice
             "ptts_*", "audiocpp_*", "bb_take_audio", "memset",
             // Audio files
@@ -55,7 +61,8 @@ Package {
             "newCommandQueue", "newLibraryWithSource:options:error:", "localizedDescription", "newFunctionWithName:",
             "setVertexFunction:", "setFragmentFunction:", "colorAttachments", "objectAtIndexedSubscript:",
             "newRenderPipelineStateWithDescriptor:error:", "texture2DDescriptorWithPixelFormat:width:height:mipmapped:",
-            "setUsage:", "setStorageMode:", "newTextureWithDescriptor:", "nextDrawable", "texture", "commandBuffer",
+            "setTextureType:", "setArrayLength:", "setMipmapLevelCount:",
+            "replaceRegion:mipmapLevel:slice:withBytes:bytesPerRow:bytesPerImage:", "setUsage:", "setStorageMode:", "newTextureWithDescriptor:", "nextDrawable", "texture", "commandBuffer",
             "setTexture:", "setStoreAction:",
             "renderCommandEncoderWithDescriptor:", "setRenderPipelineState:", "setFragmentTexture:atIndex:",
             "newBufferWithLength:options:", "contents", "memcpy", "setVertexBuffer:offset:atIndex:", "setFragmentBuffer:offset:atIndex:",

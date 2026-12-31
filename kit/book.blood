@@ -2,6 +2,7 @@
 namespace bloodkit
 
 pub const BOOK: f32 = 5.0
+pub const PICTURED: f32 = 10.0
 pub const CARD: f32 = 6.0
 pub const GLOW: f32 = 7.0
 
@@ -10,6 +11,7 @@ const BOOK_ROOM: f32 = 1.6
 
 /// A book `size` points tall around (x, y). `turn` and `lean` are in radians; at 0 the cover faces the
 /// reader. `art` picks the drawing on the cover: the whole part which one, the rest how it varies.
+/// From `PICTURED` on it is a picture set with `set_cover`: `PICTURED` and its slot, and how far it has faded in.
 pub fn book(x: f32, y: f32, size: f32, turn: f32, lean: f32, art: f32, ink: Ink) -> Quad {
     let reach = size * BOOK_ROOM
     Quad { x: x - reach * 0.5, y: y - reach * 0.5, w: reach, h: reach, u: turn, v: lean, across: art, ink, kind: BOOK, radius: size }
@@ -46,6 +48,8 @@ float whole(float3 p) { return min(boards(p), pages(p)); }
 // 1 on a line `wide` across, softened over `soft`.
 float stroke(float d, float wide, float soft) { return 1 - smoothstep(wide * .5, wide * .5 + soft, abs(d)); }
 float2 spun(float2 p, float a) { return float2(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a)); }
+
+constexpr sampler printed(filter::linear, mip_filter::linear, address::clamp_to_edge);
 
 /// Where the cover is stamped with foil. `p` is centred, one unit tall; `soft` is a pixel.
 float stamped(float2 p, float art, float soft) {
@@ -96,7 +100,7 @@ float stamped(float2 p, float art, float soft) {
     return ink;
 }
 
-float4 book(Quad q, float2 local, float scale) {
+float4 book(Quad q, float2 local, float scale, texture2d_array<float> covers) {
     float2 s = local / q.radius;
     float px = 1 / (q.radius * scale);
     float turn = q.sheet.x, lean = q.sheet.y;
@@ -131,7 +135,17 @@ float4 book(Quad q, float2 local, float scale) {
             float weave = hash(floor(p.xy * 300)) * .5 + hash(floor(p.yz * 300) + 9) * .5 - .5;
             color = q.ink.rgb * (lit + .10 * weave * saturate(.0045 / px)) + .05 * shine;
             float foil = 0;
-            if (front) {
+            if (q.sheet.z >= 10) {
+                // A printed cover, glossy where cloth is dull. Its ink runs on around the spine and the back.
+                float shown = fract(q.sheet.z) / .99;
+                if (front) {
+                    float2 uv = p.xy / (BOOK_SIZE.xy * 2) + .5;
+                    float3 print = covers.sample(printed, uv, uint(q.sheet.z) - 10, level(log2(600 * px))).rgb;
+                    float sheen = exp(-pow((p.x + p.y * .6 + turn * .9 - lean * .8 - .1) / .2, 2.));
+                    print = print * (.30 + .74 * lit) + .035 * sheen + .06 * shine;
+                    color = mix(color, print * (1 - .3 * exp(-pow((p.x + .295) / .010, 2.))), shown);
+                }
+            } else if (front) {
                 color *= 1 - .3 * exp(-pow((p.x + .295) / .012, 2.));
                 foil = stamped(at, q.sheet.z, px);
             } else if (n.x < -.5) {

@@ -27,13 +27,10 @@ pub fn openings(script: Script, pieces: Vec<Piece>, runs: Vec<Run>, title: str) 
         let said = script.line_text(line)
         let low = std.text.lower(said).trim()
         let n = out.len()
-        // A long heading is told by its first word. "Book Collecting in..." needs a number to be more than a title.
-        let words = low.split_whitespace()
-        let second = (words.get(1) ?? "").trim_matches(".:,")
-        let counted = is_number(second) || is_roman(second)
-        for w in PARTS { if low.len() > SHORT && words[0] == w && !counted { words = [""] } }
-        let opens = names_chapter(low) || (low.len() > SHORT && names_chapter(words[0]))
-        let fresh = opens || is_number(low) || (starts_numbered(low) && !(n > 0 && is_number(out[n - 1].title)))
+        // What follows a bare number is its title. Elsewhere a long heading is told by its first word.
+        let titled = n > 0 && is_number(out[n - 1].title)
+        let opens = names_chapter(low) || (low.len() > SHORT && !titled && names_chapter(low.split_whitespace()[0]))
+        let fresh = opens || is_number(low) || (starts_numbered(low) && !titled)
         if next == .Some(line) && !fresh && out[n - 1].title.len() + said.len() < MOST_NAME {
             out[n - 1].title = "${out[n - 1].title}${joint(out[n - 1].title)}$said"
         } else { out.push(Opening { title: said, run: r }) }

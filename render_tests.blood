@@ -51,6 +51,8 @@ test "a chapter's number and title are one chapter" {
     assert named(["# Part One", "# $long", "She walked."]) == "Part One | $long"
     let sixth = "Chapter Twenty-Six: In Which She Walks Down to the Quay and Finds the Boats Gone at Dawn"
     assert named(["# Part One", "# $sixth", "She walked."]) == "Part One | $sixth"
+    let first = "Book One: In Which She Walks Down to the Quay and Finds the Boats Gone, the Water Low"
+    assert named(["# Volume I", "# $first", "She walked."]) == "Volume I | $first"
     let title = "Book Collecting in the Harbour Towns of the North, With a List of All the Dealers There"
     assert named(["# 3", "# $title", "She read."]) == "3. $title"
     assert named(["# 10", "# Conclusion", "# The New Harbour", "She slept.", "# 2 Boats", "# 2.1 Oars", "She rowed.", "# 4", "# 180 Years", "She woke."]) == "10. Conclusion: The New Harbour | 2 Boats | 2.1 Oars | 4. 180 Years"

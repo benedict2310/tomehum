@@ -602,15 +602,17 @@ pub fn show(path: str, limit: Option<u64>) -> u8
         let app = App { shelf: Shelf.empty(), quads: Vec.with_capacity(bloodkit.QUADS), library, player: Player.new(), has_voice }
         defer App.close(app)
         if path != "" { app.open(path) }
+        let opened = std.perf.now_ns()
         let code = bloodkit.run_window(WINDOW, limit, mut gpu) { g, _stats, frame, mouse, _dt =>
+            // Frame time stands still while the window is hidden, and downloads do not.
+            app.clock = (std.perf.now_ns() - opened).to_f32() / 1.0e9
             app.tick()
             if g.hidden { return false }
-            app.clock = frame.time
             let over = g.dragged is .Over
             if g.dragged is .Dropped { path } { app.open(path) }
             let clicked = g.touch.clicks > 0 && mouse != .Away
             if app.begun && g.touch.spaces % 2 == 1 { app.player.set_playing(!app.player.playing) }
-            if g.touch.scroll != 0.0 { app.calm = frame.time + 6.0 }
+            if g.touch.scroll != 0.0 { app.calm = app.clock + 6.0 }
             app.scroll(g.touch.scroll, frame.height)
             app.follow(frame.height)
             let f = bloodkit.Frame { pull: if over { 1.0 } else { 0.0 }, ..frame }

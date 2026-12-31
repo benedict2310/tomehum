@@ -7,12 +7,13 @@ self.addEventListener('install', (e) => {
     const cache = await caches.open(VERSION);
     await cache.addAll(FILES.map((f) => new Request(f, { cache: 'no-cache' })));
     // What this device used beyond that comes along, or an update would end offline use.
+    // Without room for it the update still goes ahead, and it is fetched again when needed.
     for (const name of await caches.keys()) {
       if (!name.startsWith('audibook-') || name === VERSION) continue;
       for (const { url } of await (await caches.open(name)).keys()) {
         if (await cache.match(url)) continue;
         const fresh = await fetch(url, { cache: 'no-cache' });
-        if (fresh.ok) await cache.put(url, fresh);
+        if (fresh.ok) await cache.put(url, fresh).catch(() => {});
       }
     }
     await self.skipWaiting();

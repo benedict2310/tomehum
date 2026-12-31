@@ -8,6 +8,7 @@ Drop an EPUB, MOBI, PDF, HTML, Markdown or text book on the window and listen to
 - Plays while the rest is being spoken, and goes on where it stopped after quitting.
 - Downloads a voice from the first screen. A download that stops goes on where it was.
 - Keeps a library: its own copy of every book, how far you are, and the audio made so far. With books of several formats, buttons narrow it to one of them. Removing a book deletes all of that, after asking.
+- Shows the book's own cover and puts it into the audiobook. A PDF's first page counts if it is a picture. Books without a cover get a drawn one in the library.
 - "Show in Finder" saves a finished book as one chaptered M4B in `Music/Bloodbook` and selects it, ready to copy anywhere.
 
 With "Reduce motion" on in macOS, the window keeps still.
@@ -33,4 +34,4 @@ sh build.sh          # build/Bloodbook.app
 sh check.sh          # checks, lint and tests
 ```
 
-`kit/` is BloodKit with accented text, file drop, background callbacks, the space key, 3D books and lit cards added. Its licence is in `third_party/`.
+`kit/` is BloodKit with accented text, file drop, background callbacks, the space key, 3D books with printed covers and lit cards added. Its licence is in `third_party/`.

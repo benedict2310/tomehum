@@ -56,11 +56,14 @@ fn epub_cover(data: [u8]) -> Option<Vec<u8>> {
         for k in 0..tries.len() {
             let .Some(entry) = zipped.find(tries[k]) else { continue }
             let found = zipped.bytes_at(entry, opts) catch { _ => continue }
-            if is_picture(found) { return .Some(found) }
-            // The cover may be a page around the picture. The first page counts only if it is little else.
-            if k >= said && !is_picture_page(found) { continue }
-            let inner = page_picture(found, false)
-            if inner == "" { continue }
+            // The cover may be a page or a drawing around the picture. The first page counts only if it is little else.
+            let around = found.len() > 0 && found[0] == '<'
+            if around && k >= said && !is_picture_page(found) { continue }
+            let inner = if around { page_picture(found, false) } else { "" }
+            if inner == "" || inner.starts_with("data:") {
+                if is_picture(found) { return .Some(found) }
+                continue
+            }
             let .Some(at) = zipped.find(resolve(tries[k], inner)) else { continue }
             let picture = zipped.bytes_at(at, opts) catch { _ => continue }
             if is_picture(picture) { return .Some(picture) }

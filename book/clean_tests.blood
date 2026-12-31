@@ -112,3 +112,9 @@ test "Roman numerals are spelled right and may be set off" {
     for w in ["\u{2014} I \u{2014}", "[ iv ]", "XCIX", "II. The Red-Headed League", "Chapter XL"] { assert names_chapter(w.lower()) }
     for w in ["lic.", "mild", "iiii", "C. Auguste Dupin", "I. was late.", "letter = fruit"] { assert !names_chapter(w.lower()) }
 }
+
+test "a year in the title is not the chapter's number" {
+    assert opens_book("chapter one: 1914")
+    assert !opens_book("chapter six: 1914")
+    assert !opens_book("chapter two: one day")
+}

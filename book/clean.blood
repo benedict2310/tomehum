@@ -431,12 +431,13 @@ fn find_start(s: Script, title: str) -> u64 {
     late ?? 0
 }
 
-/// Whether a chapter heading has the number one, or no number.
+/// Whether a chapter heading has the number one, or no number. The first number counts: "Chapter One: 1914".
 fn opens_book(low: str) -> bool {
     let words = low.split_whitespace()
     for k in 0..std.num.min(words.len(), 3) {
         let w = words[k].trim_matches("-\u{2013}\u{2014}[]().:,")
-        if w == "i" || w == "1" { return true }
+        if w == "i" || w == "1" || w == "one" || w == "first" { return true }
+        for l in LATER { if w == l { return false } }
         if is_roman(w) || is_number(w) { return false }
     }
     for w in LATER { if low.contains(w) { return false } }

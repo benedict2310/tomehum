@@ -78,7 +78,7 @@ pub fn Library.export(l: Library, book: str, first: u64, to: str) -> std.sys.IoC
 }
 
 pub fn Library.fetch_voice(l: Library) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
-    let args: Vec<str> = ["-fsSL", "--retry", "3", "--create-dirs"]
+    let args: Vec<str> = ["-fsSL", "--fail-early", "--retry", "3", "--create-dirs"]
     for f in sources(l.reader) {
         args.push("-o")
         args.push("${l.voice()}.part/${f.name}")

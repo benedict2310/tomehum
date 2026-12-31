@@ -24,7 +24,7 @@ test "chapter names" {
 
 test "starts at chapter one, past the licence and contents" {
     let toc = "Contents\n\nBOOK ONE\n\nCHAPTER I\n\nCHAPTER II\n\nAn odd title\n\nBOOK TWO\n\nCHAPTER I\n\nCHAPTER II\n\n"
-    let s = from_lines("Licence\n\n*** START OF THE PROJECT GUTENBERG EBOOK X ***\n\nX\n\n${toc}BOOK ONE\n\nCHAPTER I\n\n$PROSE\n\n* A note.\n\n12\n\n* * *\n\nEnd.\n\n*** END OF THE PROJECT GUTENBERG EBOOK X ***\n\nLicence")
+    let s = from_lines("Licence\n\n*** START OF THE PROJECT GUTENBERG EBOOK X ***\n\nX\n\n${toc}BOOK ONE\n\nCHAPTER I\n\n$PROSE*\n\n* A note.\n\n12\n\n* * *\n\nEnd.\n\n*** END OF THE PROJECT GUTENBERG EBOOK X ***\n\nLicence")
     assert s.line_text(s.first) == "BOOK ONE"
     assert s.line_text(s.first + 1) == "CHAPTER I"
     assert s.line_text(s.first + 3) == "End."
@@ -40,4 +40,11 @@ test "a dialogue of short lines is not contents" {
     let s = from_lines("CHAPTER I\n\n$PROSE\n\nYes.\n\nNo.\n\nWhy?\n\nCHAPTER II\n\n$PROSE")
     assert s.lines.len() == 7
     assert s.first == 0
+}
+
+test "bullets and emphasis are not footnotes" {
+    let s = from_lines("CHAPTER I\n\n$PROSE\n\n* Bread\n\n* *Fresh* milk\n\n*Slowly* he rose.")
+    assert s.lines.len() == 5
+    assert s.line_text(2) == "Bread"
+    assert s.line_text(4) == "Slowly he rose."
 }

@@ -94,10 +94,35 @@ fn is_page_number(low: str) -> bool {
     core.len() <= 4 && is_number(core)
 }
 
-fn is_footnote(raw: [u8]) -> bool {
+/// How many `*` in `raw` point at a note. In `*so*` the first star opens the second, so neither does.
+fn star_marks(raw: [u8]) -> u64 {
+    let open: u64 = 0
+    let marks: u64 = 0
+    let i: u64 = 0
+    while i < raw.len() {
+        if raw[i] != '*' {
+            i += 1
+            continue
+        }
+        let from = i
+        while i < raw.len() && raw[i] == '*' { i += 1 }
+        let fresh = from == 0 || raw[from - 1] == ' ' || raw[from - 1] == '(' || raw[from - 1] == '"'
+        if fresh && i < raw.len() && std.text.is_ascii_alnum(raw[i]) {
+            open += 1
+        } else if open > 0 {
+            open -= 1
+        } else if from > 0 {
+            marks += 1
+        }
+    }
+    marks
+}
+
+/// `noted` says that a star before this one still lacks its note. Without it a star is a bullet or emphasis.
+fn is_footnote(raw: [u8], noted: bool) -> bool {
     let n = raw.len()
     if n < 3 { return false }
-    if raw[0] == '*' { return raw[1] == ' ' || raw[1] == '(' || std.text.is_ascii_alpha(raw[1]) }
+    if raw[0] == '*' { return noted && (raw[1] == ' ' || raw[1] == '(' || std.text.is_ascii_alpha(raw[1])) }
     if raw[0] != '[' { return false }
     let i: u64 = 1
     while i < n && raw[i] >= '0' && raw[i] <= '9' { i += 1 }
@@ -207,10 +232,17 @@ pub fn clean(book: Book) -> Script {
     let script = Script { text: std.bytes.Bytes.with_capacity(book.text.len()), lines: Vec.with_capacity(book.blocks.len()) }
     // Where the current run of short lines begins.
     let run: u64 = 0
+    // Stars that still lack their note.
+    let owed: u64 = 0
     for i in from..to {
         let b = book.blocks[i]
         let raw = all[b.start..b.end]
-        if !has_word(raw) || is_footnote(raw) { continue }
+        if !has_word(raw) { continue }
+        if is_footnote(raw, owed > 0) {
+            if raw[0] == '*' { owed -= 1 }
+            continue
+        }
+        owed += star_marks(raw)
         let short = raw.len() <= SHORT
         let low = if short { std.text.lower(std.text.from_utf8_lossy(raw).trim()) } else { "" }
         if short && is_page_number(low) && b.kind != .Heading { continue }

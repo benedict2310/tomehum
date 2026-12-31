@@ -1,0 +1,26 @@
+/// Chooses a reader by content first, then by file name.
+namespace bloodbook
+
+pub fn open_book(path: str, data: [u8]) -> Book fails { Unreadable } {
+    let name = std.text.ascii_lower_str(path)
+    let n = data.len()
+    let book = if n > 4 && data[0] == 'P' && data[1] == 'K' && data[2] == 3 {
+        read_epub(data)?
+    } else if n > 68 && (data[60..68] == std.bytes.of_str("BOOKMOBI") || data[60..68] == std.bytes.of_str("TEXtREAd")) {
+        read_mobi(data)?
+    } else if name.ends_with(".html") || name.ends_with(".htm") || name.ends_with(".xhtml") {
+        let page = decode_text(data)
+        let b = Book.new(n)
+        read_markup(mut b, std.bytes.of_str(page)) catch {
+            std.Malformed { .. } => fail Unreadable { why: "This HTML file can't be read." }
+        }
+        b
+    } else if name.ends_with(".txt") || name.ends_with(".text") || name.ends_with(".md") {
+        let page = decode_text(data)
+        read_plain(std.bytes.of_str(page))
+    } else {
+        fail Unreadable { why: "Drop an EPUB, MOBI, PDF, HTML or text file." }
+    }
+    if book.blocks.len() == 0 { fail Unreadable { why: "No text was found in this file." } }
+    book
+}

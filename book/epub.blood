@@ -1,0 +1,120 @@
+/// Reads EPUB 2 and 3 in spine order.
+namespace bloodbook
+
+struct Item { id: str, path: str, nav: bool }
+
+struct Opf {
+    title: str = ""
+    author: str = ""
+    language: str = ""
+    items: Vec<Item>
+    spine: Vec<str>
+}
+
+fn attr(t: xml.Token, buf: [u8], name: str) -> str {
+    match t.attr(buf, name) { .Some(a) => a.value(buf), .None => "" }
+}
+
+/// Resolves `href` against the folder of `base` inside the archive.
+fn resolve(base: str, href: str) -> str {
+    let parts: Vec<str> = base.split("/")
+    parts.truncate(parts.len() - 1)
+    let plain = ""
+    std.enc.push_percent_decode_lossy(mut plain, href.split("#")[0])
+    for p in plain.split("/") {
+        if p == ".." {
+            if parts.len() > 0 { parts.truncate(parts.len() - 1) }
+        } else if p != "." && p != "" {
+            parts.push(p.clone())
+        }
+    }
+    std.text.join(parts, "/")
+}
+
+fn package_path(data: [u8]) -> str fails { xml.Error } {
+    let sc = xml.Scanner.new()
+    sc.try_push(data)?
+    sc.finish()
+    loop {
+        match sc.next()? {
+            .Token { token } => {
+                let buf = sc.buffer()
+                if (token.kind == .StartTag || token.kind == .EmptyTag) && token.named(buf, "rootfile") {
+                    return attr(token, buf, "full-path")
+                }
+            }
+            _ => return ""
+        }
+    }
+}
+
+fn parse_opf(data: [u8], path: str) -> Opf fails { xml.Error } {
+    let sc = xml.Scanner.new()
+    sc.try_push(data)?
+    sc.finish()
+    let opf = Opf { items: [], spine: [] }
+    let field = ""
+    loop {
+        match sc.next()? {
+            .Token { token } => {
+                let buf = sc.buffer()
+                match token.kind {
+                    .StartTag | .EmptyTag => {
+                        field = std.text.from_utf8_lossy(token.local(buf))
+                        if field == "item" {
+                            opf.items.push(Item {
+                                id: attr(token, buf, "id")
+                                path: resolve(path, attr(token, buf, "href"))
+                                nav: attr(token, buf, "properties").contains("nav")
+                            })
+                        } else if field == "itemref" && attr(token, buf, "linear") != "no" {
+                            opf.spine.push(attr(token, buf, "idref"))
+                        }
+                    }
+                    .Text => {
+                        let text = xml.decode(token.content(buf)).trim()
+                        if text != "" {
+                            if field == "title" && opf.title == "" { opf.title = text }
+                            else if field == "creator" && opf.author == "" { opf.author = text }
+                            else if field == "language" && opf.language == "" { opf.language = text }
+                        }
+                    }
+                    .EndTag => field = ""
+                    _ => ()
+                }
+            }
+            _ => return opf
+        }
+    }
+}
+
+pub fn read_epub(data: [u8]) -> Book fails { Unreadable } {
+    try {
+        let zipped = zip.Archive.from_bytes(data)?
+        let opts = zip.Options {}
+        if zipped.find("META-INF/encryption.xml") is .Some(_) && zipped.find("META-INF/rights.xml") is .Some(_) {
+            fail Unreadable { why: "This EPUB is copy-protected, so its text can't be read." }
+        }
+        let path = package_path(zipped.bytes("META-INF/container.xml", opts)?)?
+        let opf = parse_opf(zipped.bytes(path, opts)?, path)?
+        let at: Map<str, u64> = Map.new()
+        for i in 0..opf.items.len() { at.insert(opf.items[i].id.clone(), i) }
+        let book = Book.new(data.len() * 3)
+        for id in opf.spine {
+            if at.lookup_str(id) is .Some(i) {
+                // A missing chapter should not cost the reader the rest of the book.
+                if !opf.items[i].nav && zipped.find(opf.items[i].path) is .Some(entry) {
+                    let page = decode_text(zipped.bytes_at(entry, opts)?)
+                    read_markup(mut book, std.bytes.of_str(page))?
+                }
+            }
+        }
+        book.title = opf.title.clone()
+        book.author = opf.author.clone()
+        book.language = opf.language.clone()
+        book
+    } catch {
+        Unreadable { why } => fail Unreadable { why }
+        _ => fail Unreadable { why: "This EPUB is damaged and can't be opened." }
+    }
+}

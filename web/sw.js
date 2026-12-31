@@ -3,7 +3,20 @@ const VERSION = '%VERSION%';
 const FILES = %FILES%;
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const cache = await caches.open(VERSION);
+    await cache.addAll(FILES.map((f) => new Request(f, { cache: 'no-cache' })));
+    // What this device used beyond that comes along, or an update would end offline use.
+    for (const name of await caches.keys()) {
+      if (!name.startsWith('audibook-') || name === VERSION) continue;
+      for (const { url } of await (await caches.open(name)).keys()) {
+        if (await cache.match(url)) continue;
+        const fresh = await fetch(url, { cache: 'no-cache' });
+        if (fresh.ok) await cache.put(url, fresh);
+      }
+    }
+    await self.skipWaiting();
+  })());
 });
 
 self.addEventListener('activate', (e) => {

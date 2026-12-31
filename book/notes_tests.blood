@@ -69,3 +69,19 @@ test "the introduction that bookmarks name opens the book" {
     name_lines(mut lines, [Bookmark { title: "Introduction", page: 2 }, Bookmark { title: "Chapter 1", page: 3 }])
     assert lines[1].opens && !lines[0].opens && !lines[2].opens
 }
+
+test "a short paragraph under a table or between two stays" {
+    let lines = noted_pages()
+    lines.push(PrintLine { page: 3, x: 50.0, y: 500.0, size: 11.8, text: "The boats were counted twice that year, and the numbers in the" })
+    lines.push(PrintLine { page: 3, x: 50.0, y: 488.0, size: 11.8, text: "table agree." })
+    for t in 0..2 {
+        let top = 450.0 - t.to_f64() * 120.0
+        lines.push(PrintLine { page: 3, x: 50.0, y: top, size: 11.8, text: "Table 1.$t. Boats" })
+        for k in 0..3 { for c in 0..2 { lines.push(PrintLine { page: 3, x: 50.0 + c.to_f64() * 90.0, y: top - 20.0 - k.to_f64() * 10.0, size: 10.2, text: "cell $k$c" }) } }
+        lines.push(PrintLine { page: 3, x: 60.0, y: top - 65.0, size: 11.8, text: "Nobody slept in house $t." })
+        lines.push(PrintLine { page: 3, x: 60.0, y: top - 77.0, size: 11.8, text: "It rained on roof $t." })
+    }
+    let s = all_text(lay_out(lines))
+    for t in 0..2 { assert s.contains("in house $t.") && s.contains("on roof $t.") }
+    assert !s.contains("cell")
+}

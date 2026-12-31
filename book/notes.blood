@@ -199,16 +199,20 @@ fn is_caption(text: str, word: str) -> bool {
     point && i > word.len() + 3 && i < s.len() && s[i - 1] == ' ' && s[i] >= 'A' && s[i] <= 'Z'
 }
 
-/// A line in the text's own size that is long and has another close below it, or ends such a paragraph.
+/// A line in the text's own size that is long and has another close below it, or ends such a paragraph,
+/// or is a whole sentence in a row of its own.
 /// The head of a table stands apart.
 fn is_prose(lines: Vec<PrintLine>, p: Sheet, i: u64, full: u64, usual: f64) -> bool {
     if lines[i].size < p.size * SMALL { return false }
+    let s: [u8] = lines[i].text
+    let alone = s.len() > 0 && !(s[0] >= 'a' && s[0] <= 'z') && s[0] != '-' && s[0] != '%' && ends_sentence(s) && lines[i].text.split_whitespace().len() > 2
     for k in p.start..p.end {
         let gap = std.f64.abs(lines[i].y - lines[k].y)
+        if k != i && gap < 1.5 { alone = false }
         if gap <= 4.0 || gap >= usual * LOOSE || lines[k].size < p.size * SMALL { continue }
         if lines[if lines[k].y < lines[i].y { i } else { k }].text.len() >= full { return true }
     }
-    false
+    alone
 }
 
 /// Marks cells: small print in columns, at least three rows of it, with the short lines at its head.

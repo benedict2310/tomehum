@@ -124,3 +124,8 @@ test "a prologue in short paragraphs is the start" {
     let s = from_lines("Prologue\n\n$talk$talk${talk}Chapter 1\n\n$PROSE")
     assert s.line_text(s.first) == "Prologue"
 }
+
+test "small Roman numbers are chapters when they begin at one" {
+    assert from_lines("i\n\n$PROSE A.\n\nii\n\n$PROSE B.\n\niii\n\n$PROSE C.").lines.len() == 6
+    assert from_lines("ix\n\n$PROSE A.\n\nx\n\n$PROSE B.").lines.len() == 3
+}

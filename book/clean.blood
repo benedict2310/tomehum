@@ -242,6 +242,9 @@ pub fn clean(book: Book) -> Script {
     let (from, to) = body_range(book)
     let script = Script { text: std.bytes.Bytes.with_capacity(book.text.len()), lines: Vec.with_capacity(book.blocks.len()) }
     let known = echoes(book)
+    // With a chapter "i", other small Roman numbers are chapters too.
+    let numbered = false
+    for b in book.blocks { if b.end - b.start <= 2 && all[b.start] == 'i' && (b.end - b.start == 1 || all[b.start + 1] == '.') { numbered = true } }
     // Where the current run of short lines begins.
     let run: u64 = 0
     // Stars that still lack their note.
@@ -257,7 +260,7 @@ pub fn clean(book: Book) -> Script {
         owed += star_marks(raw)
         let short = raw.len() <= (if b.kind == .Heading { LONG } else { SHORT })
         let low = if short { std.text.lower(std.text.from_utf8_lossy(raw).trim()) } else { "" }
-        if short && b.kind != .Heading && (is_page_number(low) || is_front_page(raw, low)) { continue }
+        if short && b.kind != .Heading && (is_page_number(low) || (!numbered && is_front_page(raw, low))) { continue }
         let start = script.text.len()
         speakable(mut script.text, raw)
         let end = script.text.len()

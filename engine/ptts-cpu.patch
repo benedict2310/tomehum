@@ -12,10 +12,26 @@ index 00fcab1..90b3c2c 100644
  # KleidiAI's SME2 kernels for the q8_0 linears on CPUs that have SME2 (a no-op elsewhere).
  # `ios/build-xcframework.sh` turns both on; Phonon's Core ML engine does not use them.
 diff --git a/ptts-ffi/src/cpu.rs b/ptts-ffi/src/cpu.rs
-index 9684469..7d36ea2 100644
+index 9684469..534e7d9 100644
 --- a/ptts-ffi/src/cpu.rs
 +++ b/ptts-ffi/src/cpu.rs
-@@ -35,6 +35,9 @@ impl Engine {
+@@ -10,13 +10,14 @@ use ptts::checkpoint::read_config;
+ use ptts::preprocess::Normalize;
+ use ptts::synth::{DeviceKind, Quant, SpeechOptions, Synth, SynthBuilder};
+ use std::path::Path;
++use std::sync::Arc;
+ 
+ /// Weight files tried in order, with the format each loads as.
+ const WEIGHTS: [(&str, Quant); 2] =
+     [("model.q8.gguf", Quant::Q80), ("model.safetensors", Quant::F32)];
+ 
+ pub struct Engine {
+-    synth: Synth,
++    synth: Arc<Synth>,
+     voices: Vec<String>,
+     languages: Vec<String>,
+     voice: Option<String>,
+@@ -35,6 +36,9 @@ impl Engine {
          if unit != PTTS_UNIT_CPU {
              return Err(format!("compute unit {unit} is Apple only; use PTTS_UNIT_CPU"));
          }
@@ -25,8 +41,46 @@ index 9684469..7d36ea2 100644
          let normalize = lang.parse::<Normalize>().map_err(|e| e.to_string())?;
          let config = dir.join("config.json");
          let cfg = read_config(&config).map_err(|e| e.to_string())?;
+@@ -66,11 +70,26 @@ impl Engine {
+             temperature: None,
+             seed: None,
+             normalize,
+-            synth,
++            synth: Arc::new(synth),
+             frame_size,
+         })
+     }
+ 
++    /// Another engine over the same weights, for another thread.
++    #[cfg(feature = "cpu-engine")]
++    pub fn share(&self) -> Self {
++        Self {
++            synth: Arc::clone(&self.synth),
++            voices: self.voices.clone(),
++            languages: self.languages.clone(),
++            voice: self.voice.clone(),
++            temperature: self.temperature,
++            seed: self.seed,
++            normalize: self.normalize.clone(),
++            frame_size: self.frame_size,
++        }
++    }
++
+     pub fn voices(&self) -> &[String] {
+         &self.voices
+     }
+@@ -88,7 +107,8 @@ impl Engine {
+     /// Add the voice file at `path` as `name`, replacing a voice of that name. The loader
+     /// refuses a file made for another model, by the encoder its metadata records.
+     pub fn add_voice(&mut self, name: &str, path: &Path) -> Result<(), String> {
+-        self.synth.add_voice_file(name, path).map_err(|e| e.to_string())?;
++        let synth = Arc::get_mut(&mut self.synth).ok_or("the model is shared")?;
++        synth.add_voice_file(name, path).map_err(|e| e.to_string())?;
+         self.voices = self.synth.voices();
+         Ok(())
+     }
 diff --git a/ptts-ffi/src/lib.rs b/ptts-ffi/src/lib.rs
-index 08932b2..2e3737b 100644
+index 08932b2..e3800bb 100644
 --- a/ptts-ffi/src/lib.rs
 +++ b/ptts-ffi/src/lib.rs
 @@ -19,13 +19,13 @@ use std::ffi::{CStr, CString, c_char, c_void};
@@ -47,3 +101,24 @@ index 08932b2..2e3737b 100644
  use cpu::Engine;
  pub mod stt;
  #[cfg(target_vendor = "apple")]
+@@ -139,6 +139,20 @@ pub unsafe extern "C" fn ptts_new(
+     }
+ }
+ 
++/// Another handle over the model `h` loaded, to speak on another thread at the same time. Each
++/// handle is freed on its own, in any order.
++///
++/// # Safety
++/// `h` must come from `ptts_new` or `ptts_share`, and no call may be changing it.
++#[cfg(feature = "cpu-engine")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn ptts_share(h: *const PttsHandle) -> *mut PttsHandle {
++    let engine = unsafe { &*h }.engine.share();
++    let voice_blob = nul_separated(engine.voices());
++    let language_blob = nul_separated(engine.languages());
++    Box::into_raw(Box::new(PttsHandle { engine, voice_blob, language_blob, last_error: None }))
++}
++
+ /// Speak `text`, calling `cb(pcm, n, user)` with each frame's audio as soon as it is decoded.
+ /// `out` then describes the whole utterance. Returns false on failure; see `ptts_last_error`.
+ ///

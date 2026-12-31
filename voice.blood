@@ -4,6 +4,7 @@ namespace bloodbook
 pub shareable extern service Speech {
     fn open(folder: std.ffi.CStr, unit: u32, language: std.ffi.CStr) -> Option<bloodkit.Obj> = "ptts_new"
     fn speak(h: bloodkit.Obj, text: std.ffi.CStr, each: std.ffi.CFn<fn([f32], mut Sink) -> bool>, mut sink: Sink, mut timing: Timing) -> bool = "ptts_speak"
+    fn share(h: bloodkit.Obj) -> bloodkit.Obj = "ptts_share"
     fn set_seed(h: bloodkit.Obj, seed: u64) = "ptts_set_seed"
     fn last_error(h: Option<bloodkit.Obj>) -> std.ffi.CStr = "ptts_last_error"
     fn close(h: bloodkit.Obj) = "ptts_free"
@@ -68,6 +69,11 @@ pub fn Voice.open(folder: str, language: str) -> Voice needs { Speech } fails { 
         let .Some(handle) = Speech.open(c_text(folder)?, 0, c_text(language)?) else { fail engine_error(.None) }
         Voice { handle, room: Vec.filled(ROOM, 0.0) }
     }
+}
+
+/// Another voice over the same weights, for another core.
+pub fn Voice.share(v: Voice) -> Voice needs { Speech } {
+    Voice { handle: Speech.share(v.handle), room: Vec.filled(ROOM, 0.0) }
 }
 
 pub fn Voice.close(v: Voice) needs { Speech } { Speech.close(v.handle) }

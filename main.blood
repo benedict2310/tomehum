@@ -79,13 +79,13 @@ fn print_script(path: str) -> u8 needs { PdfKit, std.sys.Fs, std.sys.Stdio, std.
 /// Pieces one core speaks before it takes more.
 const RUN: u64 = 32
 
-fn speak_run(script: Script, pieces: Vec<Piece>, first: u64, end: u64) -> Result<std.bytes.Bytes, Mute> needs { Speech } {
-    let sound = speak_pieces(script, pieces, first, end) catch { Mute { why } => return .Err(Mute { why }) }
+fn speak_run(loaded: Voice, script: Script, pieces: Vec<Piece>, first: u64, end: u64) -> Result<std.bytes.Bytes, Mute> needs { Speech } {
+    let sound = speak_pieces(loaded, script, pieces, first, end) catch { Mute { why } => return .Err(Mute { why }) }
     .Ok(sound)
 }
 
-fn speak_pieces(script: Script, pieces: Vec<Piece>, first: u64, end: u64) -> std.bytes.Bytes needs { Speech } fails { Mute } {
-    let voice = Voice.open("vendor/voices/en", "en")?
+fn speak_pieces(loaded: Voice, script: Script, pieces: Vec<Piece>, first: u64, end: u64) -> std.bytes.Bytes needs { Speech } fails { Mute } {
+    let voice = loaded.share()
     defer Voice.close(voice)
     let sound = std.bytes.Bytes.new()
     for i in first..end {
@@ -110,7 +110,9 @@ fn speak_sample(path: str, count: u64, to: str) -> u8 needs { PdfKit, Speech, st
         at += RUN
     }
     let began = std.perf.now_ns()
-    let parts = std.tasks.par_map_dynamic(runs, 1) { first => speak_run(script, pieces, first, std.num.min(first + RUN, n)) }
+    let loaded = Voice.open("vendor/voices/en", "en")?
+    defer Voice.close(loaded)
+    let parts = std.tasks.par_map_dynamic(runs, 1) { first => speak_run(loaded, script, pieces, first, std.num.min(first + RUN, n)) }
     let ms = (std.perf.now_ns() - began) / 1000000
     let sound = std.bytes.Bytes.new()
     for part in parts {

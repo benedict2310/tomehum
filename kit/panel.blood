@@ -32,6 +32,7 @@ pub struct Quad {
     pub ink: Ink
     pub kind: f32
     pub radius: f32 = 0.0
+    /// Seen only between these heights. 0 and 0 is everywhere.
     pub pad_a: f32 = 0.0
     pub pad_b: f32 = 0.0
 }

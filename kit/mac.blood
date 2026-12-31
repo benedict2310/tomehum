@@ -33,6 +33,9 @@ pub extern service Mac {
     @objc("finishLaunching") fn finish_launching(app: Obj)
     @objc("activateIgnoringOtherApps:") fn activate(app: Obj, yes: bool)
     @objc("isHidden") fn hidden(app: Obj) -> bool
+    @objc_class("NSWorkspace") fn workspace_class() -> objc.ObjcClass
+    @objc("sharedWorkspace") fn workspace(c: objc.ObjcClass) -> Obj
+    @objc("accessibilityDisplayShouldReduceMotion") fn calm(workspace: Obj) -> bool
     @objc("setMainMenu:") fn set_menu(app: Obj, menu: Obj)
     @objc("addItem:") fn add_item(menu: Obj, item: Obj)
     @objc("setSubmenu:") fn set_submenu(item: Obj, menu: Obj)

@@ -13,7 +13,8 @@ pub struct Frame {
     /// How strongly the cursor pulls, 0 to 1. Below 0 it pushes.
     pub pull: f32
     pub scale: f32
-    pub pad: f32 = 0.0
+    /// How loud the sound is, 0 to 1.
+    pub level: f32 = 0.0
 }
 
 const SHARED: str = r#"
@@ -21,7 +22,7 @@ const SHARED: str = r#"
 using namespace metal;
 
 // Lengths are in points with the origin at the top left, as they are in Blood.
-struct Frame { float2 size; float2 cursor; float time; float pull; float scale; float pad; };
+struct Frame { float2 size; float2 cursor; float time; float pull; float scale; float level; };
 
 float hash(float2 p) {
     float3 q = fract(float3(p.xyx) * .1031);
@@ -136,14 +137,29 @@ float4 sight(Quad q, float2 local, float scale) {
     float3 c = mix(q.ink.rgb * saturate(.5 - cross / aa), float3(1, .22, .055), hit);
     return float4(c, max(hit, saturate(.5 - (cross - 1.) / aa))) * q.ink.a;
 }
-fragment float4 panel_fragment(Part in [[stage_in]], constant Frame &f [[buffer(0)]], const device Quad *all [[buffer(1)]],
-                               texture2d<float> letters [[texture(0)]], texture2d<float> blur [[texture(1)]]) {
-    Quad q = all[in.n];
+float4 book(Quad q, float2 local, float scale);
+float4 card(Quad q, float2 p, constant Frame &f);
+float4 glow(Quad q, float2 p);
+float4 painted(Part in, Quad q, constant Frame &f, texture2d<float> letters, texture2d<float> blur) {
     if (q.kind == 0) return glass(q, in.local, in.at.xy, f, blur);
     if (q.kind == 3) return scope_disc(q, in.local, f.scale);
     if (q.kind == 4) return sight(q, in.local, f.scale);
+    if (q.kind == 5) return book(q, in.local, f.scale);
+    if (q.kind == 6) return card(q, in.local, f);
+    if (q.kind == 7) return glow(q, in.local);
     float cover = q.kind == 1 ? saturate(.5 - edge(in.local, q.box.zw, q.radius) * f.scale)
                               : letters.sample(smooth, in.sheet / float2(letters.get_width(), letters.get_height())).r;
     return float4(q.ink.rgb, 1) * q.ink.a * cover;
+}
+fragment float4 panel_fragment(Part in [[stage_in]], constant Frame &f [[buffer(0)]], const device Quad *all [[buffer(1)]],
+                               texture2d<float> letters [[texture(0)]], texture2d<float> blur [[texture(1)]]) {
+    Quad q = all[in.n];
+    float4 c = painted(in, q, f, letters, blur);
+    // A list fades out where it slides under what is around it.
+    if (q.pad.y > 0) {
+        float y = in.at.y / f.scale;
+        c *= smoothstep(q.pad.x, q.pad.x + 14, y) * (1 - smoothstep(q.pad.y - 14, q.pad.y, y));
+    }
+    return c;
 }
 "#

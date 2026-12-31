@@ -5,6 +5,8 @@ pub shareable extern service AudioFile {
     fn create(url: bloodkit.Obj, kind: u32, format: Format, layout: u64, flags: u32, mut file: u64) -> i32 = "ExtAudioFileCreateWithURL"
     fn describe(file: u64, what: u32, size: u32, format: Format) -> i32 = "ExtAudioFileSetProperty"
     fn write(file: u64, frames: u32, sound: Buffers) -> i32 = "ExtAudioFileWrite"
+    fn open(url: bloodkit.Obj, mut file: u64) -> i32 = "ExtAudioFileOpenURL"
+    fn read(file: u64, mut frames: u32, mut sound: Buffers) -> i32 = "ExtAudioFileRead"
     fn finish(file: u64) -> i32 = "ExtAudioFileDispose"
 }
 
@@ -46,10 +48,48 @@ pub fn write_aac(path: str, mut pcm: Vec<f32>, rate: i32) needs { AudioFile, Pdf
     let file: u64 = 0
     let made = AudioFile.create(url, ADTS, Format { rate: rate.to_f64(), id: AAC, packet_frames: 1024 }, 0, REPLACE, mut file)
     if made != 0 { fail Mute { why: "The audio file can't be created (error $made)." } }
-    let plain = Format { rate: rate.to_f64(), id: LINEAR, flags: 9, packet_bytes: 4, packet_frames: 1, frame_bytes: 4, bits: 32 }
-    let set = AudioFile.describe(file, CLIENT_FORMAT, 40, plain)
+    let set = AudioFile.describe(file, CLIENT_FORMAT, 40, plain(rate.to_f64()))
     let at = Speech.address(mut pcm, 0, 0)
     let wrote = if set == 0 { AudioFile.write(file, pcm.len().to_u32(), Buffers { bytes: (pcm.len() * 4).to_u32(), data: at }) } else { set }
     let closed = AudioFile.finish(file)
     if wrote != 0 || closed != 0 { fail Mute { why: "The audio can't be saved (error $wrote, $closed)." } }
+}
+
+fn plain(rate: f64) -> Format { Format { rate, id: LINEAR, flags: 9, packet_bytes: 4, packet_frames: 1, frame_bytes: 4, bits: 32 } }
+
+/// Loudness values per second.
+pub const BEATS: u64 = 25
+/// Samples a second to measure loudness at. The system's converter thins the sound out.
+const COARSE: u64 = 8000
+
+/// How loud the file at `path` is over time, 0 to 1. Empty when it can't be read.
+pub fn loudness(path: str) -> Vec<f32> needs { AudioFile, PdfKit, Speech } {
+    let pool = PdfKit.push()
+    defer PdfKit.pop(pool)
+    let url = provide { std.mem.Arena } {
+        let c = c_text(path) catch { Mute { .. } => return [] }
+        PdfKit.file(PdfKit.url_class(), PdfKit.string(PdfKit.string_class(), c))
+    }
+    let file: u64 = 0
+    if AudioFile.open(url, mut file) != 0 { return [] }
+    defer { let _ = AudioFile.finish(file) }
+    if AudioFile.describe(file, CLIENT_FORMAT, 40, plain(COARSE.to_f64())) != 0 { return [] }
+    let step = COARSE / BEATS
+    let pcm: Vec<f32> = Vec.filled(step * 32, 0.0)
+    let at = Speech.address(mut pcm, 0, 0)
+    let out: Vec<f32> = []
+    while true {
+        let got = pcm.len().to_u32()
+        let into = Buffers { bytes: got * 4, data: at }
+        if AudioFile.read(file, mut got, mut into) != 0 || got == 0 { return out }
+        let i: u64 = 0
+        while i + step <= got.to_u64() {
+            let sum: f32 = 0.0
+            for k in i..i + step { sum += pcm[k] * pcm[k] }
+            // Speech sits near 0.1, and the root keeps quiet words visible.
+            out.push(std.num.min(std.f32.sqrt(std.f32.sqrt(sum / step.to_f32()) * 5.0), 1.0))
+            i += step
+        }
+    }
+    out
 }

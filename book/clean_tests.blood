@@ -74,3 +74,41 @@ test "a contents list goes even when its titles end like sentences" {
     let loud = std.text.replace(std.text.replace(body, "Title", "TITLE"), ".\n\n$PROSE", "\n\n$PROSE")
     assert from_lines("$loud$list").lines.len() == 18
 }
+
+fn from_page(page: str) -> Script fails { std.Malformed } {
+    let b = Book.new(64)
+    read_markup(mut b, std.bytes.of_str(page))?
+    clean(b)
+}
+
+test "one long title does not split a contents list" {
+    let titles = ["The Bag", "Of the Monstrous Pictures of Whales, and of the Less Erroneous Pictures of Whales and Whaling Scenes", "The Inn", "The Quilt", "The Street", "The Sermon"]
+    let list = ""
+    let body = ""
+    for i in 0..titles.len() {
+        list = "$list<p>Chapter ${i + 1}. ${titles[i]}</p>"
+        body = "$body<h2>Chapter ${i + 1}.<br>${titles[i].upper()}</h2><p>$PROSE Day $i.</p>"
+    }
+    let s = from_page("<h1>Whales</h1><p>by a sailor</p>$list$body")?
+    assert s.lines.len() == 14
+    assert s.line_text(s.first) == "Chapter 1. THE BAG"
+}
+
+test "a chapter far into the book is not its start" {
+    let long = ""
+    for i in 0..200 { long = "$long$PROSE Day $i.\n\n" }
+    let s = from_lines("Notes\n\n${long}Chapter 1\n\n$PROSE")
+    assert s.first == 1
+}
+
+test "a play starts at its first act, not at the act's contents entry" {
+    let talk = "<p>GUARD. A friend, and tired, and cold, and glad to see a light.</p><p>KING. Then sit, and tell us how the bridge came down.</p>"
+    let s = from_page("<h1>The Play</h1><p>ACT I</p><p>Scene I. A hill</p><p>Persons</p><p>A KING</p><h2>ACT I</h2><p>KING. Who goes there, and why so late at night?</p>$talk$talk")?
+    assert s.line_text(s.first) == "ACT I"
+    assert s.line_text(s.first + 1).starts_with("KING")
+}
+
+test "Roman numerals are spelled right and may be set off" {
+    for w in ["\u{2014} I \u{2014}", "[ iv ]", "XCIX", "II. The Red-Headed League", "Chapter XL"] { assert names_chapter(w.lower()) }
+    for w in ["lic.", "mild", "iiii", "C. Auguste Dupin", "I. was late.", "letter = fruit"] { assert !names_chapter(w.lower()) }
+}

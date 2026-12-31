@@ -14,17 +14,27 @@ pub shareable extern service PdfKit {
     @objc("pageAtIndex:") fn page(d: bloodkit.Obj, i: u64) -> Option<bloodkit.Obj>
     @objc("string") fn text(page: bloodkit.Obj) -> Option<bloodkit.Obj>
     @objc("UTF8String") fn utf8(s: bloodkit.Obj) -> std.ffi.CStr
-    @objc("characterBoundsAtIndex:") fn at(page: bloodkit.Obj, i: i64) -> objc.CgRect
+    @objc("selectionForRange:") fn select(page: bloodkit.Obj, move span: Span) -> Option<bloodkit.Obj>
+    @objc("boundsForPage:") fn bounds(chosen: bloodkit.Obj, page: bloodkit.Obj) -> objc.CgRect
     fn release(o: bloodkit.Obj) = "objc_release"
     fn push() -> bloodkit.Obj = "objc_autoreleasePoolPush"
     fn pop(pool: bloodkit.Obj) = "objc_autoreleasePoolPop"
 }
 
-/// One printed line. `x` is its left edge and `y` its height above the page's bottom, in points.
+/// Letters of a page, as Foundation's `NSRange`.
+@repr(C)
+pub struct Span {
+    from: u64
+    count: u64
+}
+
+/// One printed line. `x` is its left edge, `y` its height above the page's bottom and `size`
+/// the height of its letters, in points.
 pub struct PrintLine {
     pub page: u64
     pub x: f64
     pub y: f64
+    pub size: f64 = 10.0
     pub text: str
 }
 
@@ -81,12 +91,12 @@ fn read_page(page: bloodkit.Obj, number: u64, mut out: Vec<PrintLine>) needs { P
     let .Some(s) = PdfKit.text(page) else { return }
     let all = PdfKit.utf8(s).to_str() ?? ""
     let bytes: [u8] = all
-    // PDFKit counts UTF-16 units and leaves line breaks out of the count.
-    let unit: i64 = 0
+    // PDFKit counts UTF-16 units.
+    let unit: u64 = 0
     let i: u64 = 0
     while i < bytes.len() {
         while i < bytes.len() && is_space(bytes[i]) {
-            if bytes[i] != '\n' && bytes[i] != '\r' { unit += 1 }
+            unit += 1
             i += 1
         }
         let end = i
@@ -97,24 +107,14 @@ fn read_page(page: bloodkit.Obj, number: u64, mut out: Vec<PrintLine>) needs { P
             end += 1
         }
         if end > i {
-            let at = PdfKit.at(page, unit)
-            // Boxes hug the ink, so the height comes from a letter that stands on the baseline.
-            let level = unit + level_letter(bytes[i..end])
-            let y = if level == unit { at.origin.y } else { PdfKit.at(page, level).origin.y }
-            out.push(PrintLine { page: number, x: at.origin.x, y, text: std.text.trim(std.text.from_utf8_lossy(bytes[i..end])) })
+            // The end of a line tells its height, because the first letter may be a drop capital.
+            let tail = std.num.min(next - unit, 4)
+            if PdfKit.select(page, Span { from: unit, count: 1 }) is .Some(first) && PdfKit.select(page, Span { from: next - tail, count: tail }) is .Some(rest) {
+                let box = PdfKit.bounds(rest, page)
+                out.push(PrintLine { page: number, x: PdfKit.bounds(first, page).origin.x, y: box.origin.y, size: box.size.height, text: std.text.trim(std.text.from_utf8_lossy(bytes[i..end])) })
+            }
         }
         unit = next
         i = end
     }
-}
-
-/// UTF-16 units before the first letter or digit with nothing below the baseline, or 0.
-fn level_letter(line: [u8]) -> i64 {
-    let unit: i64 = 0
-    for c in line {
-        let letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-        if letter && c != 'g' && c != 'j' && c != 'p' && c != 'q' && c != 'y' && c != 'Q' && c != 'J' { return unit }
-        if c & 0xC0 != 0x80 { unit += if c >= 0xF0 { 2 } else { 1 } }
-    }
-    0
 }

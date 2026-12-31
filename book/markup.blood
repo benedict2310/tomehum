@@ -123,6 +123,20 @@ pub fn read_markup(mut book: Book, data: [u8]) fails { std.Malformed } {
             }
             continue
         }
+        // A title often stands on the line under its number, inside one heading.
+        if tag == "br" && kind == .Heading {
+            let n = book.text.len()
+            while n > start && book.text.byte(n - 1) == ' ' { n -= 1 }
+            if n > start && names_chapter(std.text.lower(std.text.from_utf8_lossy(book.text.view_range(start, n)).trim())) {
+                let stop = std.text.is_ascii_alnum(book.text.byte(n - 1))
+                book.text.truncate(n)
+                book.text.push_bytes(std.bytes.of_str(if stop { ". " } else { " " }))
+            } else {
+                book.close_block(start, kind)
+                start = book.text.len()
+            }
+            continue
+        }
         if breaks(tag) {
             book.close_block(start, kind)
             start = book.text.len()

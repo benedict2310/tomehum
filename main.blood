@@ -1,5 +1,5 @@
 /// `bloodbook [FILE]` opens the window, and `--seconds N [FILE]` closes it after N seconds.
-/// `--read FILE` prints the script, `--render FILE COUNT` speaks its first COUNT files of audio,
+/// `--read FILE` prints the script with # before headings and - before skipped lines, `--render FILE COUNT` speaks its first COUNT files of audio,
 /// and `--export FILE LINE M4B` joins the finished audio of a book that starts at LINE.
 /// Both take the id of a voice at the end; without one they use the fast voice.
 namespace bloodbook
@@ -78,7 +78,7 @@ fn print_script(path: str) -> u8 needs { PdfKit, std.sys.Fs, std.sys.Stdio, std.
     std.sys.Stdio.eprintln("${book.title} | ${book.author} | ${book.language}")
     std.sys.Stdio.eprintln("read ${(read - began) / 1000} us, clean ${(done - read) / 1000} us")
     std.sys.Stdio.eprintln("${script.lines.len()} lines, $chapters headings, starts at line ${script.first}")
-    for i in script.first..script.lines.len() { std.sys.Stdio.write_out("${script.line_text(i)}\n")? }
+    for i in 0..script.lines.len() { std.sys.Stdio.write_out("${if i < script.first { "- " } else { "" }}${if script.lines[i].role == .Chapter { "# " } else { "" }}${script.line_text(i)}\n")? }
     0
 }
 

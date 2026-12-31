@@ -28,6 +28,10 @@ pub fn Script.line_text(s: Script, i: u64) -> str {
 
 const LONG: u64 = 200
 const SHORT: u64 = 80
+/// A book may start anywhere in its first bytes, however short it is.
+const EARLY: u64 = 20000
+/// Longer than almost any line of a contents list.
+const TOLD: u64 = 120
 /// This many headings with only short lines between them are a table of contents.
 const CONTENTS_RUN: u64 = 5
 
@@ -37,10 +41,12 @@ const OPENERS: [str; 26] = [
     "cap\u{ed}tulo", "capitulo", "libro", "parte", "capitolo", "hoofdstuk", "deel", "rozdzia\u{142}", "luku"
 ]
 const ORDINALS: [str; 6] = ["first", "second", "third", "fourth", "fifth", "sixth"]
+const LATER: [str; 9] = ["two", "three", "four", "five", "second", "third", "fourth", "epilogue", "afterword"]
 const PARTS: [str; 11] = [
     "book", "part", "volume", "livre", "partie", "tome", "buch", "teil", "libro", "parte", "deel"
 ]
-const FRONT: [str; 14] = [
+const FRONT: [str; 18] = [
+    "by ", "translated ", "edited ", "illustrated "
     "contents", "table of contents", "copyright", "dedication", "acknowledg", "also by", "about the author"
     "title page", "list of illustrations", "inhalt", "table des mati", "\u{ed}ndice", "indice", "sommaire"
 ]
@@ -48,14 +54,8 @@ const LEGAL: [str; 7] = [
     "all rights reserved", "isbn", "copyright \u{a9}", "\u{a9} ", "project gutenberg", "first published", "library of congress"
 ]
 
-fn is_roman(word: str) -> bool {
-    let bytes: [u8] = word
-    if bytes.len() == 0 || bytes.len() > 9 { return false }
-    for c in bytes {
-        match c { 'i' | 'v' | 'x' | 'l' | 'c' | 'd' | 'm' => (), _ => return false }
-    }
-    true
-}
+/// Spelling counts, so "lic" and "mild" are words.
+fn is_roman(low: str) -> bool { roman(low.upper()) is .Some(_) }
 
 fn is_number(word: str) -> bool {
     let bytes: [u8] = word
@@ -71,9 +71,14 @@ fn starts_any(low: str, words: [str]) -> bool {
 /// `low` is trimmed and lower case.
 fn names_chapter(low: str) -> bool {
     if low.len() == 0 || low.len() > SHORT { return false }
-    let words = low.split_whitespace()
+    // Some books set numerals off, as in "- I -" or "[ 1 ]".
+    let core = low.trim_matches("-\u{2013}\u{2014}[]() ")
+    if core.len() == 0 { return false }
+    let words = core.split_whitespace()
     let first = words[0].trim_matches(".:,")
     if words.len() == 1 && is_roman(first) { return true }
+    // "II. The Red-Headed League", but not "I. was late." or "C. Auguste Dupin".
+    if words.len() <= 10 && words[0].ends_with(".") && first != "c" && first != "l" && is_roman(first) && !ends_sentence(core) { return true }
     if words.len() <= 5 && words.len() > 1 {
         let next = words[1].trim_matches(".:,")
         if starts_any(first, ORDINALS) && (next == "epilogue" || next == "part" || next == "book") { return true }
@@ -83,11 +88,15 @@ fn names_chapter(low: str) -> bool {
             if words.len() == 1 { return true }
             // "Part of him" is prose. "Part two" and "Part II: Snow" are not.
             let second = words[1].trim_matches(".:,")
-            return words.len() <= 3 || is_roman(second) || is_number(second)
+            let s: [u8] = second
+            return is_roman(second) || is_number(second) || (words.len() <= 3 && s.len() > 0 && (std.text.is_ascii_alnum(s[0]) || (s[0] >= 0xC3 && s[0] != 0xE2)))
         }
     }
     false
 }
+
+/// Pages before the first chapter often have small Roman numbers.
+fn is_front_page(raw: [u8], low: str) -> bool { raw.len() > 1 && raw == std.bytes.of_str(low) && is_roman(low) }
 
 fn is_page_number(low: str) -> bool {
     let core = low.trim_matches("-[]() .")
@@ -230,6 +239,7 @@ pub fn clean(book: Book) -> Script {
     let all = book.text.view_of()
     let (from, to) = body_range(book)
     let script = Script { text: std.bytes.Bytes.with_capacity(book.text.len()), lines: Vec.with_capacity(book.blocks.len()) }
+    let known = echoes(book)
     // Where the current run of short lines begins.
     let run: u64 = 0
     // Stars that still lack their note.
@@ -245,91 +255,152 @@ pub fn clean(book: Book) -> Script {
         owed += star_marks(raw)
         let short = raw.len() <= (if b.kind == .Heading { LONG } else { SHORT })
         let low = if short { std.text.lower(std.text.from_utf8_lossy(raw).trim()) } else { "" }
-        if short && is_page_number(low) && b.kind != .Heading { continue }
+        if short && b.kind != .Heading && (is_page_number(low) || is_front_page(raw, low)) { continue }
         let start = script.text.len()
         speakable(mut script.text, raw)
         let end = script.text.len()
         if end == start { continue }
         let heads = short && (b.kind == .Heading || names_chapter(low))
-        if !short {
-            drop_contents(mut script, book, run, false)
+        // A long title in a contents list comes back over its chapter. Prose does not.
+        if !short && !(comes_back(known, raw) is .Some(e) && e.times == 2) {
+            drop_contents(mut script, book, known, run, false)
             run = script.lines.len() + 1
         }
         script.lines.push(Line { role: if heads { .Chapter } else { .Prose }, start, end, source: i })
     }
-    drop_contents(mut script, book, run, true)
-    script.first = find_start(script)
+    drop_contents(mut script, book, known, run, true)
+    script.first = find_start(script, book.title)
     script
 }
 
 /// Removes a table of contents from the lines after `run`. Unless the book
 /// ends there, it keeps the headings that open the next chapter: in "XXVII,
 /// XXVIII, BOOK ONE, CHAPTER I" the last two.
-fn drop_contents(mut s: Script, book: Book, run: u64, ends: bool) {
+fn drop_contents(mut s: Script, book: Book, known: Map<u64, Echo>, run: u64, ends: bool) {
+    let all = book.text.view_of()
     let n = s.lines.len()
     let heads: u64 = 0
     let first = n
     let last = n
+    let listed: Map<u64, bool> = Map.new()
+    // The last block that repeats the list's first entry.
+    let opening: u64 = 0
+    // Whether the last heading is in the list for the first time.
+    let new = false
+    // The last two entries that the list had before.
+    let again: u64 = n
+    let earlier: u64 = n
     for i in std.num.min(run, n)..n {
-        if s.lines[i].role == .Chapter {
-            if heads == 0 { first = i }
-            last = i
-            heads += 1
+        let raw = all[book.blocks[s.lines[i].source].start..book.blocks[s.lines[i].source].end]
+        let echo = comes_back(known, raw)
+        let entry = s.lines[i].role == .Chapter || (echo is .Some(e) && e.heading)
+        if !entry { continue }
+        // The book's own title may stand above the list.
+        if heads == 0 && echo is .None && !names_chapter(std.text.lower(s.line_text(i))) { continue }
+        if heads == 0 {
+            first = i
+            opening = match echo { .Some(e) => e.last, .None => 0 }
         }
+        last = i
+        heads += 1
+        let key = letters_key(raw)
+        new = !listed.contains(key) && echo is .Some(_)
+        if listed.contains(key) {
+            earlier = again
+            again = i
+        }
+        listed.insert(key, true)
     }
     if heads < CONTENTS_RUN { return }
     // A sentence found nowhere else is prose, so these are short chapters. A title comes back over its chapter.
     let told: u64 = 0
     for i in first..last {
         let line = s.lines[i]
-        if line.role == .Prose && ends_sentence(s.text.view_range(line.start, line.end)) && !comes_back(book, line.source) { told += 1 }
+        let raw = all[book.blocks[line.source].start..book.blocks[line.source].end]
+        if line.role == .Prose && ends_sentence(s.text.view_range(line.start, line.end)) && comes_back(known, raw) is .None { told += 1 }
     }
     if told * 4 >= heads { return }
     if ends {
         s.lines.truncate(first)
         return
     }
-    if s.lines[last - 1].role == .Chapter && starts_any(std.text.lower(s.line_text(last - 1)), PARTS) { last -= 1 }
+    // The first chapter's own heading may follow the list directly. If the book only opens
+    // further on, the last heading is one more entry.
+    if new && opening > s.lines[last].source {
+        last += 1
+        while last < n && comes_back(known, all[book.blocks[s.lines[last].source].start..book.blocks[s.lines[last].source].end]) is .Some(_) { last += 1 }
+    } else if s.lines[last - 1].role == .Chapter && (again + 1 == last || (again == last && earlier + 1 == last) || starts_any(std.text.lower(s.line_text(last - 1)), PARTS)) {
+        last -= 1
+    }
     let kept: Vec<Line> = Vec.with_capacity(n - last)
     for i in last..n { kept.push(s.lines[i]) }
     s.lines.truncate(first)
     for line in kept { s.lines.push(line) }
 }
 
-/// Whether `a` and `b` match but for capitals, spaces and ASCII punctuation.
-fn same_letters(a: [u8], b: [u8]) -> bool {
-    let i: u64 = 0
-    let k: u64 = 0
-    while true {
-        while i < a.len() && a[i] < 128 && !std.text.is_ascii_alnum(a[i]) { i += 1 }
-        while k < b.len() && b[k] < 128 && !std.text.is_ascii_alnum(b[k]) { k += 1 }
-        if i == a.len() || k == b.len() { break }
-        let x = if a[i] >= 'A' && a[i] <= 'Z' { a[i] + 32 } else { a[i] }
-        let y = if b[k] >= 'A' && b[k] <= 'Z' { b[k] + 32 } else { b[k] }
-        if x != y { return false }
-        i += 1
-        k += 1
-    }
-    i == a.len() && k == b.len()
+/// How often a text stands in the book as a block of its own.
+@derive(Copy)
+struct Echo {
+    times: u64
+    heading: bool
+    /// The last block with this text, a heading if there is one.
+    last: u64
 }
 
-/// Whether another block has the same words as block `i`.
-fn comes_back(book: Book, i: u64) -> bool {
+/// Hashes the letters and digits of `s`, so that capitals, spaces and punctuation do not matter.
+fn letters_key(s: [u8]) -> u64 {
+    let h: u64 = 5381
+    for i in 0..s.len() {
+        let c = s[i]
+        if c < 128 && !std.text.is_ascii_alnum(c) { continue }
+        // Bytes E2 80 xx are dashes and quotes.
+        if c == 0xE2 || (i > 0 && s[i - 1] == 0xE2) || (i > 1 && s[i - 2] == 0xE2) { continue }
+        let low = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        h = (h ^ low.to_u64()).wrapping_mul(1099511628211)
+    }
+    h
+}
+
+fn echoes(book: Book) -> Map<u64, Echo> {
     let all = book.text.view_of()
-    let b = book.blocks[i]
-    for k in 0..book.blocks.len() {
-        let c = book.blocks[k]
-        if k != i && same_letters(all[c.start..c.end], all[b.start..b.end]) { return true }
+    let out: Map<u64, Echo> = Map.with_capacity(book.blocks.len())
+    for i in 0..book.blocks.len() {
+        let b = book.blocks[i]
+        let key = letters_key(all[b.start..b.end])
+        let was = out.lookup(key) ?? Echo { times: 0, heading: false, last: 0 }
+        out.insert(key, Echo { times: was.times + 1, heading: was.heading || b.kind == .Heading, last: if was.heading && b.kind != .Heading { was.last } else { i } })
     }
-    false
+    out
 }
 
-/// The first chapter heading with real prose under it, with its part heading.
-/// Without headings, the first long paragraph that is not legal text.
-fn find_start(s: Script) -> u64 {
+/// A contents entry without the dots and page number that may end it.
+fn unnumbered(s: [u8]) -> [u8] {
+    let n = s.len()
+    while n > 0 && s[n - 1] >= '0' && s[n - 1] <= '9' { n -= 1 }
+    if n == s.len() { return s }
+    while n > 0 && (s[n - 1] == ' ' || s[n - 1] == '.') { n -= 1 }
+    s[0..n]
+}
+
+/// Where else the book has the words of `raw` as a block, or nowhere.
+fn comes_back(known: Map<u64, Echo>, raw: [u8]) -> Option<Echo> {
+    if known.lookup(letters_key(raw)) is .Some(e) && e.times > 1 { return .Some(e) }
+    let bare = unnumbered(raw)
+    if bare.len() == raw.len() || bare.len() < 3 { return .None }
+    known.lookup(letters_key(bare))
+}
+
+/// The first chapter heading with real prose under it, with the heading above it.
+/// Without one in the first fifth of the book, the first other heading over prose,
+/// and without headings the first long paragraph that is not legal text.
+fn find_start(s: Script, title: str) -> u64 {
+    let size = s.text.len()
     let named: Option<u64> = .None
     let prose: Option<u64> = .None
-    for i in 0..s.lines.len() {
+    let late: Option<u64> = .None
+    let middle: Option<u64> = .None
+    let listing: Option<u64> = .None
+    for i in after_contents(s)..s.lines.len() {
         let line = s.lines[i]
         if line.role == .Prose {
             if prose is .None && line.end - line.start >= LONG && !is_legal(s, i) { prose = .Some(i) }
@@ -337,11 +408,77 @@ fn find_start(s: Script) -> u64 {
         }
         let low = std.text.lower(s.line_text(i))
         if starts_any(low, FRONT) || !leads_to_prose(s, i) { continue }
-        if names_chapter(low) { return i }
+        if names_chapter(low) || is_number(low.trim_matches("[]. ")) {
+            if line.start > EARLY && line.start * 5 > size {
+                if late is .None { late = .Some(i) }
+                continue
+            }
+            if opens_book(low) && has_long_line(s, i) { return with_heading_above(s, i, title) }
+            if opens_book(low) {
+                if listing is .None { listing = .Some(i) }
+                continue
+            }
+            // What is left of a contents list can name a later chapter first.
+            if middle is .None { middle = .Some(i) }
+            continue
+        }
         if named is .None { named = .Some(i) }
     }
+    if listing is .Some(i) { return with_heading_above(s, after_listing(s, i), title) }
+    if middle is .Some(i) { return with_heading_above(s, i, title) }
     if named is .Some(i) { return i }
-    if prose is .Some(i) { i } else { 0 }
+    if prose is .Some(i) { return i }
+    late ?? 0
+}
+
+/// Whether a chapter heading has the number one, or no number.
+fn opens_book(low: str) -> bool {
+    let words = low.split_whitespace()
+    for k in 0..std.num.min(words.len(), 3) {
+        let w = words[k].trim_matches("-\u{2013}\u{2014}[]().:,")
+        if w == "i" || w == "1" { return true }
+        if is_roman(w) || is_number(w) { return false }
+    }
+    for w in LATER { if low.contains(w) { return false } }
+    true
+}
+
+/// The line after a "Contents" heading near the front, or 0.
+fn after_contents(s: Script) -> u64 {
+    let out: u64 = 0
+    for i in 0..s.lines.len() {
+        let line = s.lines[i]
+        if line.start * 10 > s.text.len() { break }
+        if line.end - line.start > SHORT { continue }
+        let low = std.text.lower(s.line_text(i)).trim_matches(".: ")
+        if low == "contents" || low == "table of contents" || low == "inhalt" || low == "sommaire" { out = i + 1 }
+    }
+    out
+}
+
+fn has_long_line(s: Script, at: u64) -> bool {
+    for i in at + 1..std.num.min(at + 12, s.lines.len()) {
+        if s.lines[i].role == .Prose && s.lines[i].end - s.lines[i].start >= TOLD { return true }
+    }
+    false
+}
+
+/// Verse and plays have no long lines to tell a chapter from its contents entry.
+/// The chapter is where the same heading comes again before any long line.
+fn after_listing(s: Script, at: u64) -> u64 {
+    let key = letters_key(std.bytes.of_str(s.line_text(at)))
+    for i in at + 1..s.lines.len() {
+        if s.lines[i].end - s.lines[i].start >= TOLD { break }
+        if s.lines[i].role == .Chapter && letters_key(std.bytes.of_str(s.line_text(i))) == key { return i }
+    }
+    at
+}
+
+fn with_heading_above(s: Script, i: u64, title: str) -> u64 {
+    if i == 0 || s.lines[i - 1].role != .Chapter { return i }
+    let above = s.line_text(i - 1)
+    if starts_any(std.text.lower(above), FRONT) || letters_key(std.bytes.of_str(above)) == letters_key(std.bytes.of_str(title)) { return i }
+    i - 1
 }
 
 fn is_legal(s: Script, i: u64) -> bool {

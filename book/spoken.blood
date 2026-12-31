@@ -155,7 +155,7 @@ pub fn spoken(s: [u8], heading: bool) -> str {
         }
         let last = s[before.cur..before.end]
         let near = before.end > before.cur && i - before.end <= 2 && s[i - 1] == ' '
-        let alone = heading && i == 0 && (end == s.len() || s[end] == '.')
+        let alone = heading && before.end == 0 && (end == s.len() || s[end] == '.' || !has_ascii_word(s[end..s.len()]))
         if roman(word) is .Some(n) && (alone || (near && counted(last))) {
             out.push_str("$n")
         } else if near && word.len() > 1 && is_upper(last[0]) && last.len() > 2 && s[i - 2] != '.' && !heading && roman(word) is .Some(n) && n < 30 {
@@ -181,4 +181,9 @@ pub fn spoken(s: [u8], heading: bool) -> str {
 fn shouted(word: [u8]) -> bool {
     for b in word { if !is_upper(b) { return false } }
     word.len() > 1
+}
+
+fn has_ascii_word(s: [u8]) -> bool {
+    for c in s { if std.text.is_ascii_alnum(c) { return true } }
+    false
 }

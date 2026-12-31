@@ -76,3 +76,19 @@ test "a contents page does not hide the chapters after it" {
     let s = told(lay_out(lines))?
     for n in 1..7 { assert std.text.split(s, "Chapter $n").len() == 3 }
 }
+
+test "large letters make a heading, but a drop capital does not" {
+    let rows: Vec<(f64, f64, str)> = [
+        (580.0, 25.0, "The Fair")
+        (540.0, 36.0, "On a grey morning in the spring of that")
+        (547.0, 10.0, "year he walked down to the harbour, where")
+        (535.0, 10.0, "the boats lay drawn up in a row on the")
+        (523.0, 10.0, "stones and nobody was about but a dog.")
+    ]
+    let lines: Vec<PrintLine> = []
+    for r in rows { lines.push(PrintLine { page: 0, x: 50.0, y: r.0, size: r.1, text: r.2.clone() }) }
+    let b = lay_out(lines)
+    assert b.blocks.len() == 2
+    assert b.blocks[0].kind == .Heading
+    assert b.block_text(1)?.starts_with("On a grey morning in the spring of that year")
+}

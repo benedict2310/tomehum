@@ -37,7 +37,7 @@ Package {
             "objc_setAssociatedObject", "objc_getAssociatedObject", "bk_drag_enter", "bk_drag_exit", "bk_drag_drop",
             // PDF
             "PDFDocument", "fileURLWithPath:", "initWithURL:", "isLocked", "pageCount", "pageAtIndex:", "string",
-            "characterBoundsAtIndex:", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",
+            "selectionForRange:", "boundsForPage:", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",
             // Voice
             "ptts_*", "audiocpp_*", "bb_take_audio", "memset",
             // Audio files

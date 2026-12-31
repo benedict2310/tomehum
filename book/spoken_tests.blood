@@ -28,3 +28,9 @@ test "accents and dashes pass through" {
     says("Pávlovna Schérer \u{2013} À propos\u{2026} \u{201c}St. Petersburg\u{201d}", false, "Pávlovna Schérer \u{2013} À propos\u{2026} \u{201c}Saint Petersburg\u{201d}")
     says("No. 5. No. She left.", false, "number 5. No. She left.")
 }
+
+test "numerals that open a title are numbers" {
+    says("II. THE RED-HEADED LEAGUE", true, "2. The Red-Headed League")
+    says("\u{2014} II \u{2014}", true, "\u{2014} 2 \u{2014}")
+    says("CHAPTER IV. The Quilt", true, "Chapter 4. The Quilt")
+}

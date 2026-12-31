@@ -1,8 +1,10 @@
 # Bloodbook
 
-Drop an EPUB, MOBI, PDF, HTML or text book on the window and listen to it. Everything runs on your Mac; only the voices are downloaded, once. Written in [Blood](https://blood-lang.org) on [BloodKit](https://github.com/rastreus/bloodkit).
+Drop an EPUB, MOBI, PDF, HTML, Markdown or text book on the window and listen to it. Everything runs on your Mac; only the voices are downloaded, once. Written in [Blood](https://blood-lang.org) on [BloodKit](https://github.com/rastreus/bloodkit).
 
-- Finds where the book starts and leaves out licences, contents lists, page numbers and running headers. Click another line to start there.
+- Finds where the book starts and ends. It trusts the book's own labels where they make sense: EPUB landmarks and contents lists, HTML section types and PDF bookmarks. Otherwise it goes by headings and by how the text reads. Click another line to start there, or press "Show the end" to move the end.
+- Leaves out licences, contents lists, page numbers, running headers, footnotes and their marks, and, after the text, thanks, notes, bibliographies, indexes and adverts. Epilogues, afterwords and appendices are read.
+- Leaves out program listings and tables with headed columns. In a PDF, where nothing marks a listing, some lines still get through.
 - Plays while the rest is being spoken, and goes on where it stopped after quitting.
 - Downloads a voice from the first screen. A download that stops goes on where it was.
 - Keeps a library: its own copy of every book, how far you are, and the audio made so far. Removing a book deletes all of that, after asking.

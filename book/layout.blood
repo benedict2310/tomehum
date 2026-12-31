@@ -196,6 +196,7 @@ fn drop_edges(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
             let top = i < p.start + EDGE
             let edge = top || i + EDGE >= p.end
             let chapter = chapter_key(lines[i])
+            if lines[i].named { fresh.insert(i, true) }
             if chapter != "" {
                 // Repeated on the next page or two, it is a running header after the first. One at the top
                 // repeats the latest heading; any other was only listed in the contents.
@@ -226,8 +227,32 @@ fn drop_edges(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
     out
 }
 
+/// Leaves out listings. One line of signs inside a paragraph is a formula and stays.
+fn drop_code(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
+    let equal: u64 = 0
+    for line in lines { if line.mono { equal += 1 } }
+    // Some books are set like a typescript.
+    let telling = equal * 5 < lines.len() * 3
+    let signs: Vec<bool> = Vec.with_capacity(lines.len())
+    for line in lines { signs.push(!line.named && ((telling && line.mono) || is_code(line.text))) }
+    let out: Vec<PrintLine> = Vec.with_capacity(lines.len())
+    let i: u64 = 0
+    let ended = true
+    let dropped = false
+    for line in move lines {
+        let near = dropped || (i + 1 < signs.len() && signs[i + 1])
+        // A line such as "else:" is too short to measure.
+        let brief = dropped && !line.named && line.text.len() < 12 && !ends_sentence(line.text)
+        dropped = brief || (signs[i] && (near || ended))
+        ended = ends_sentence(line.text)
+        if !dropped { out.push(line) }
+        i += 1
+    }
+    out
+}
+
 pub fn lay_out(move printed: Vec<PrintLine>) -> Book {
-    let lines = drop_edges(printed)
+    let lines = drop_code(drop_edges(printed))
     let words = vocabulary(lines)
     let usual = pitch(lines)
     let plain = letter_size(lines)
@@ -253,6 +278,7 @@ pub fn lay_out(move printed: Vec<PrintLine>) -> Book {
     let kind: Kind = .Paragraph
     let was_size: f64 = 0.0
     let after_stars = false
+    let place: Place = .Unsaid
     for p in pages {
         for i in p.start..p.end {
             let in_by = lines[i].x - p.margin
@@ -274,14 +300,16 @@ pub fn lay_out(move printed: Vec<PrintLine>) -> Book {
                 if beside || goes_on { fresh = false }
             }
             // Letters larger than the text's are a heading, one block for each size.
-            let big = is_large(lines, i, plain, long)
+            let big = lines[i].named || is_large(lines, i, plain, long)
             let apart = i == p.start || lines[i - 1].y - lines[i].y > lines[i].size * 2.0
             let resized = big != (kind == .Heading) || (big && (apart || std.f64.abs(lines[i].size - was_size) > 1.0))
             was_size = lines[i].size
-            if resized || stars || after_stars || (!big && word_core(lines[i].text).len() > 0 && (fresh || centred != was_centred)) {
-                book.close_block(start, kind)
+            let moved = lines[i].aside != (place == .Aside)
+            if moved || resized || stars || after_stars || (!big && word_core(lines[i].text).len() > 0 && (fresh || centred != was_centred)) {
+                book.shut(start, kind, place)
                 start = book.text.len()
             }
+            place = if lines[i].aside { .Aside } else { .Unsaid }
             kind = if big { .Heading } else { .Paragraph }
             was_centred = centred
             after_stars = text.ends_with(std.bytes.of_str("***"))
@@ -305,7 +333,7 @@ pub fn lay_out(move printed: Vec<PrintLine>) -> Book {
             book.text.push_byte(' ')
         }
     }
-    book.close_block(start, kind)
+    book.shut(start, kind, place)
     book
 }
 

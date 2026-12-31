@@ -4,12 +4,17 @@ namespace bloodbook
 @derive(Copy, Eq)
 pub enum Kind { Heading, Paragraph }
 
+/// What a section is for, as the book itself says: never narrated, such as an index, or part of the text.
+@derive(Copy, Eq)
+pub enum Place { Unsaid, Aside, Body }
+
 /// `start..end` is a byte range of `Book.text`.
 @derive(Copy)
 pub struct Block {
     pub kind: Kind
     pub start: u64
     pub end: u64
+    pub place: Place = .Unsaid
 }
 
 pub struct Book {
@@ -18,6 +23,8 @@ pub struct Book {
     pub language: str = ""
     pub text: std.bytes.Bytes
     pub blocks: Vec<Block>
+    /// The block where the book itself says that reading starts.
+    pub opens: Option<u64> = .None
 }
 
 pub fn Book.new(capacity: u64) -> Book {

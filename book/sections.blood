@@ -1,0 +1,64 @@
+/// Knows by their names the sections a narrator leaves out, such as an index, and those that belong to the text.
+namespace bloodbook
+
+/// What `epub:type` or `role` says about a section. Whole front and back matter says too little: an epilogue can be in it.
+fn place_of_type(types: str) -> Place {
+    for w in types.split_whitespace() {
+        let t = if w.starts_with("doc-") { std.text.from_utf8_lossy(std.bytes.of_str(w)[4..w.len()]) } else { w.clone() }
+        match t {
+            "cover" | "titlepage" | "halftitlepage" | "halftitle" | "copyright-page" | "dedication" | "toc" | "landmarks" | "loi" | "lot" | "loa" | "lov"
+            | "acknowledgments" | "acknowledgements" | "other-credits" | "credits" | "contributors" | "imprint" | "imprimatur" | "colophon" | "seriespage"
+            | "index" | "bibliography" | "biblioref" | "endnotes" | "rearnotes" | "footnotes" | "errata" => return .Aside
+            "chapter" | "part" | "volume" | "prologue" | "epilogue" | "afterword" | "appendix" | "conclusion" | "introduction" => return .Body
+            _ => ()
+        }
+    }
+    .Unsaid
+}
+
+const ASIDES: [str; 56] = [
+    "transcriber's note", "transcriber's notes", "transcriber\u{2019}s note", "transcriber\u{2019}s notes", "notes", "endnotes", "end notes", "footnotes", "notes and references", "notes and sources", "references", "works cited", "sources"
+    "bibliography", "selected bibliography", "select bibliography", "further reading", "suggested reading", "recommended reading"
+    "index", "general index", "colophon", "copyright", "copyright page", "uncopyright", "copyright notice", "credits", "permissions"
+    "metadata", "manifest", "license", "licence", "contents", "table of contents", "contributors", "newsletter", "biography"
+    "about the author", "about the authors", "about the publisher", "about the translator", "about the type", "about the typeface"
+    "illustration credits", "photo credits", "image credits", "photograph credits", "text permissions", "discussion questions"
+    "questions for discussion", "reading group guide", "a reading group guide", "praise", "thanks", "thank you", "advertisements"
+]
+const ASIDE_STARTS: [str; 24] = [
+    "acknowledg", "praise for ", "about the author", "copyright \u{a9}", "copyright (c)", "creative commons", "notes to ", "notes on the ", "notes on \u{201c}", "notes on \""
+    "transcriber\u{2019}s note", "transcriber's note", "index of ", "list of illustrations", "list of figures", "list of tables"
+    "a note on the type", "a note about the type", "a note on the font", "this book is distributed", "advertisement", "photo credit", "also available", "sisu "
+]
+/// From these on the book is selling other books.
+const ADVERTS: [str; 18] = [
+    "also by ", "other books by", "more books by", "other titles by", "more from ", "by the same author", "books by ", "novels by ", "excerpt from", "an excerpt from"
+    "a preview of", "preview of ", "preview:", "excerpt:", "a sneak peek", "sneak peek", "read on for", "coming soon"
+]
+/// After notes or thanks the text goes on with these.
+const ENDINGS: [str; 9] = ["epilogue", "afterword", "appendix", "appendices", "postscript", "coda", "conclusion", "epilog", "annex"]
+
+fn is_advert(low: str) -> bool { starts_any(low, ADVERTS) }
+
+/// `low` is a heading in lower case.
+fn is_aside(low: str) -> bool {
+    let core = low.trim_matches(" .:*-\u{2013}\u{2014}[]")
+    for w in ASIDES { if core == w { return true } }
+    starts_any(core, ASIDE_STARTS) || is_advert(core)
+}
+
+/// Whether a line that is no heading by its looks still names a section to leave out.
+fn is_plain_aside(low: str) -> bool {
+    for w in ["thanks", "thank you", "praise", "credits", "sources", "manifest"] { if low == w { return false } }
+    for w in ASIDES { if low == w { return true } }
+    !ends_sentence(low) && low.split_whitespace().len() < 6 && starts_any(low, ["acknowledg", "about the author", "also by "])
+}
+
+fn is_plain_ending(low: str) -> bool { is_ending(low) && low.split_whitespace().len() < 5 }
+
+fn is_ending(low: str) -> bool { starts_any(low.trim_matches(" 0123456789.:"), ENDINGS) }
+
+fn says_the_end(low: str) -> bool {
+    let core = low.trim_matches(" .:!*-\u{2013}\u{2014}[]()~\u{2766}")
+    core == "the end" || core == "finis" || core == "end" || core == "fin" || core == "ende"
+}

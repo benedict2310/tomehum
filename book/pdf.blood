@@ -13,6 +13,13 @@ pub shareable extern service PdfKit {
     @objc("pageCount") fn count(d: bloodkit.Obj) -> u64
     @objc("pageAtIndex:") fn page(d: bloodkit.Obj, i: u64) -> Option<bloodkit.Obj>
     @objc("string") fn text(page: bloodkit.Obj) -> Option<bloodkit.Obj>
+    @objc("outlineRoot") fn outline(d: bloodkit.Obj) -> Option<bloodkit.Obj>
+    @objc("numberOfChildren") fn children(o: bloodkit.Obj) -> u64
+    @objc("childAtIndex:") fn child(o: bloodkit.Obj, i: u64) -> Option<bloodkit.Obj>
+    @objc("label") fn label(o: bloodkit.Obj) -> Option<bloodkit.Obj>
+    @objc("destination") fn target(o: bloodkit.Obj) -> Option<bloodkit.Obj>
+    @objc("page") fn target_page(o: bloodkit.Obj) -> Option<bloodkit.Obj>
+    @objc("indexForPage:") fn index(d: bloodkit.Obj, page: bloodkit.Obj) -> u64
     @objc("UTF8String") fn utf8(s: bloodkit.Obj) -> std.ffi.CStr
     @objc("selectionForRange:") fn select(page: bloodkit.Obj, move span: Span) -> Option<bloodkit.Obj>
     @objc("boundsForPage:") fn bounds(chosen: bloodkit.Obj, page: bloodkit.Obj) -> objc.CgRect
@@ -36,7 +43,33 @@ pub struct PrintLine {
     pub y: f64
     pub size: f64 = 10.0
     pub text: str
+    /// The PDF's own bookmarks name this line.
+    pub named: bool = false
+    /// The bookmark above it names an index or the like.
+    pub aside: bool = false
+    /// In letters of equal width, as listings are.
+    pub mono: bool = false
 }
+
+/// Whether the letters of a line stand at even steps, as in a listing. `unit` to `next` is the line on its page.
+fn is_mono(page: bloodkit.Obj, unit: u64, next: u64) -> bool needs { PdfKit } {
+    let steps = next - unit - 1
+    if steps < 11 { return false }
+    let left = letter_x(page, unit)
+    let step = (letter_x(page, next - 1) - left) / steps.to_f64()
+    for k in 1..4 {
+        let at = steps * k / 4
+        if std.f64.abs(left + step * at.to_f64() - letter_x(page, unit + at)) > step * 0.15 { return false }
+    }
+    true
+}
+
+fn letter_x(page: bloodkit.Obj, at: u64) -> f64 needs { PdfKit } {
+    if PdfKit.select(page, Span { from: at, count: 1 }) is .Some(one) { PdfKit.bounds(one, page).origin.x } else { 0.0 }
+}
+
+/// A bookmark: a title and the page it leads to.
+struct Bookmark { title: str, page: u64 }
 
 const PAGES_EACH: u64 = 24
 
@@ -61,7 +94,64 @@ pub fn read_pdf(path: str) -> Book needs { PdfKit, std.tasks.Tasks } fails { Unr
     let lines: Vec<PrintLine> = []
     for part in move parts { for l in move part { lines.push(l) } }
     if lines.len() == 0 { fail Unreadable { why: "This PDF is a scan: it holds pictures of pages, not text." } }
+    name_lines(mut lines, bookmarks(path))
     lay_out(lines)
+}
+
+fn bookmarks(path: str) -> Vec<Bookmark> needs { PdfKit } {
+    let out: Vec<Bookmark> = []
+    let pool = PdfKit.push()
+    defer PdfKit.pop(pool)
+    let d = open_pdf(path) catch { Unreadable { .. } => return out }
+    defer PdfKit.release(d)
+    if PdfKit.outline(d) is .Some(root) { list_bookmarks(d, root, 2, mut out) }
+    out
+}
+
+/// Bookmarks further down than `deep` levels name single paragraphs.
+fn list_bookmarks(d: bloodkit.Obj, above: bloodkit.Obj, deep: u64, mut out: Vec<Bookmark>) needs { PdfKit } {
+    for i in 0..PdfKit.children(above) {
+        let .Some(o) = PdfKit.child(above, i) else { continue }
+        if PdfKit.label(o) is .Some(s) && PdfKit.target(o) is .Some(to) && PdfKit.target_page(to) is .Some(page) {
+            out.push(Bookmark { title: std.text.trim(PdfKit.utf8(s).to_str() ?? ""), page: PdfKit.index(d, page) })
+        }
+        if deep > 1 { list_bookmarks(d, o, deep - 1, mut out) }
+    }
+}
+
+/// Finds each bookmark's title among the lines of its page. It may run over several, or lack the "Chapter 3" above it.
+fn name_lines(mut lines: Vec<PrintLine>, marks: Vec<Bookmark>) {
+    let starts: Map<u64, u64> = Map.new()
+    for i in 0..lines.len() { if !starts.contains(lines[i].page) { starts.insert(lines[i].page, i) } }
+    // Lines from here on belong to a section to leave out.
+    let from: Option<u64> = .None
+    for m in marks {
+        let .Some(first) = starts.lookup(m.page) else { continue }
+        let want = letters_key(m.title)
+        let bare = letters_key(m.title.trim_matches("0123456789. "))
+        let i = first
+        let done = false
+        let at = first
+        while i < lines.len() && lines[i].page == m.page && !done {
+            let said = ""
+            for k in i..std.num.min(i + 4, lines.len()) {
+                if lines[k].page != m.page { break }
+                said = "$said${lines[k].text}"
+                if said.len() > LONG { break }
+                let key = letters_key(said)
+                if bare != letters_key("") && (key == want || key == bare) {
+                    for j in i..k + 1 { lines[j].named = true }
+                    at = i
+                    done = true
+                    break
+                }
+            }
+            i += 1
+        }
+        if from is .Some(k) { for j in k..std.num.max(k, at) { lines[j].aside = true } }
+        from = if is_aside(std.text.lower(m.title)) { .Some(at) } else { .None }
+    }
+    if from is .Some(k) { for j in k..lines.len() { lines[j].aside = true } }
 }
 
 fn count_pages(path: str) -> u64 needs { PdfKit } fails { Unreadable } {
@@ -90,6 +180,10 @@ fn read_pages(path: str, first: u64, end: u64) -> Vec<PrintLine> needs { PdfKit 
 fn read_page(page: bloodkit.Obj, number: u64, mut out: Vec<PrintLine>) needs { PdfKit } {
     let .Some(s) = PdfKit.text(page) else { return }
     let all = PdfKit.utf8(s).to_str() ?? ""
+    // Telling a listing by its letters is slow, so it is done only on pages with a line that must be code.
+    let first = out.len()
+    let spans: Vec<(u64, u64)> = []
+    let code = false
     let bytes: [u8] = all
     // PDFKit counts UTF-16 units.
     let unit: u64 = 0
@@ -111,10 +205,14 @@ fn read_page(page: bloodkit.Obj, number: u64, mut out: Vec<PrintLine>) needs { P
             let tail = std.num.min(next - unit, 4)
             if PdfKit.select(page, Span { from: unit, count: 1 }) is .Some(first) && PdfKit.select(page, Span { from: next - tail, count: tail }) is .Some(rest) {
                 let box = PdfKit.bounds(rest, page)
+                spans.push((unit, next))
+                code = code || is_code(bytes[i..end])
                 out.push(PrintLine { page: number, x: PdfKit.bounds(first, page).origin.x, y: box.origin.y, size: box.size.height, text: std.text.trim(std.text.from_utf8_lossy(bytes[i..end])) })
             }
         }
         unit = next
         i = end
     }
+    if !code { return }
+    for k in 0..spans.len() { out[first + k].mono = is_mono(page, spans[k].0, spans[k].1) }
 }

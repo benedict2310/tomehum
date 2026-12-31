@@ -1,0 +1,26 @@
+namespace bloodbook
+
+test "an EPUB 3 navigation page has contents and landmarks" {
+    let (list, marks) = parse_nav("<html xmlns:epub='e'><nav epub:type='toc'><ol><li><a href='text/one.xhtml#top'>The <i>Quay</i></a></li></ol></nav><nav epub:type='landmarks'><a epub:type='bodymatter' href='text/one.xhtml'>Start</a></nav></html>", "book/nav.xhtml")?
+    assert list.len() == 1 && list[0].title == "The Quay" && list[0].path == "book/text/one.xhtml" && list[0].spot == "top"
+    assert marks.len() == 1 && marks[0].types == "bodymatter" && marks[0].spot == ""
+}
+
+test "an EPUB 2 contents list leaves page numbers alone" {
+    let list = parse_ncx("<ncx><navMap><navPoint><navLabel><text>The Quay</text></navLabel><content src='a.html'/></navPoint></navMap><pageList><pageTarget><navLabel><text>7</text></navLabel><content src='a.html#p7'/></pageTarget></pageList></ncx>", "toc.ncx")?
+    assert list.len() == 1 && list[0].title == "The Quay" && list[0].path == "a.html"
+}
+
+fn listed(title: str, spot: str) -> Entry { Entry { title: title.clone(), path: "a", spot: spot.clone(), types: "" } }
+
+test "the contents list makes headings and names what is left out" {
+    let b = Book.new(256)
+    let list: Vec<Entry> = [listed("1. The Quay", ""), listed("Index", "i")]
+    let place = read_file(mut b, "<p class='t'>The Quay</p><p>Rain.</p><p id='i'>boats, 4</p>", "a", list, .Some(listed("", "")), .Unsaid)?
+    assert b.blocks[0].kind == .Heading && b.blocks[1].kind == .Paragraph
+    assert b.blocks[1].place == .Unsaid && b.blocks[2].place == .Aside
+    assert b.opens == .Some(0) && place == .Aside
+    // The index goes on in a file that the list does not name.
+    let _ = read_file(mut b, "<p>quays, 9</p>", "b", list, .None, place)?
+    assert b.blocks[3].place == .Aside
+}

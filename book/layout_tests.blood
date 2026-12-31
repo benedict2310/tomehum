@@ -1,0 +1,41 @@
+namespace bloodbook
+
+fn at(page: u64, x: f64, y: f64, text: str) -> PrintLine { PrintLine { page, x, y, text: text.clone() } }
+
+fn told(book: Book) -> str fails { std.Malformed } {
+    let out: Vec<str> = []
+    for i in 0..book.blocks.len() { out.push(book.block_text(i)?) }
+    std.text.join(out, "|")
+}
+
+test "headers and page numbers go, and paragraphs join across pages" {
+    let lines: Vec<PrintLine> = []
+    let names = ["one", "two", "three", "four", "five", "six"]
+    for p in 0..6 {
+        lines.push(at(p, 200.0, 580.0, "WAR AND PEACE"))
+        lines.push(at(p, 50.0, 540.0, "went on ${names[p]} and"))
+        lines.push(at(p, 50.0, 528.0, "stopped ${names[p]}."))
+        lines.push(at(p, 64.0, 516.0, "Then ${names[p]} it"))
+        lines.push(at(p, 170.0, 20.0, "${p + 11}"))
+    }
+    let s = told(lay_out(lines))?
+    assert s.starts_with("went on one and stopped one.|Then one it went on two and stopped two.|Then two it")
+    assert !s.contains("WAR")
+    assert !s.contains("12")
+}
+
+test "split words are mended and real hyphens stay" {
+    let s = told(lay_out([
+        at(0, 50.0, 540.0, "An argumenta\u{2010}"), at(0, 50.0, 528.0, "tive aide-de-camp and an aide-")
+        at(0, 50.0, 516.0, "de-camp who had pret-"), at(0, 50.0, 504.0, "ty cheeks, said Orlov-"), at(0, 50.0, 492.0, "Denisov.")
+    ]))?
+    assert s == "An argumentative aide-de-camp and an aide-de-camp who had pretty cheeks, said Orlov-Denisov."
+}
+
+test "wide gaps and centred headings split blocks" {
+    let s = told(lay_out([
+        at(0, 160.0, 560.0, "CHAPTER II"), at(0, 50.0, 530.0, "First part"), at(0, 50.0, 518.0, "ends here.")
+        at(0, 50.0, 494.0, "Second part"), at(0, 50.0, 482.0, "ends too.")
+    ]))?
+    assert s == "CHAPTER II|First part ends here.|Second part ends too."
+}

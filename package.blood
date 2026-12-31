@@ -4,7 +4,7 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.28"
     entry: "bloodbook.main"
-    caps: [.Env, .Stdio, .Fs]
+    caps: [.Env, .Stdio, .Fs, .Scheduler]
     deps: [
         Dep { name: "objc", source: .Blood, allow_ffi: true }
         Dep { name: "xml", source: .Blood }
@@ -35,6 +35,9 @@ Package {
             "NSArray", "NSURL", "arrayWithObject:", "registerForDraggedTypes:", "draggingPasteboard", "stringForType:",
             "URLWithString:", "path", "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod",
             "objc_setAssociatedObject", "objc_getAssociatedObject", "bk_drag_enter", "bk_drag_exit", "bk_drag_drop",
+            // PDF
+            "PDFDocument", "fileURLWithPath:", "initWithURL:", "isLocked", "pageCount", "pageAtIndex:", "string",
+            "characterBoundsAtIndex:", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",
             // Metal
             "MTLCreateSystemDefaultDevice", "CAMetalLayer", "MTLRenderPassDescriptor", "MTLRenderPipelineDescriptor",
             "MTLTextureDescriptor", "setDevice:", "setPixelFormat:", "setDrawableSize:", "setContentsScale:",
@@ -53,6 +56,6 @@ Package {
             "replaceRegion:mipmapLevel:withBytes:bytesPerRow:", "getBytes:bytesPerRow:fromRegion:mipmapLevel:", "waitUntilCompleted", "status",
             "GPUStartTime", "GPUEndTime",
         ]
-        macos: Link { frameworks: ["Cocoa", "Metal", "QuartzCore", "CoreText", "CoreGraphics"] }
+        macos: Link { frameworks: ["Cocoa", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "PDFKit"] }
     }
 }

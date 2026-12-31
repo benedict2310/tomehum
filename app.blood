@@ -45,7 +45,7 @@ struct App {
     quads: Vec<bloodkit.Quad>
 }
 
-fn App.open(mut a: App, path: str) needs { std.sys.Fs } {
+fn App.open(mut a: App, path: str) needs { PdfKit, std.sys.Fs, std.tasks.Tasks } {
     a.problem = ""
     try {
         let data = std.sys.Fs.read(path)?
@@ -148,7 +148,7 @@ fn centre(mut gpu: bloodkit.Gpu, mut out: Vec<bloodkit.Quad>, s: str, size: f64,
 pub fn show(path: str, limit: Option<u64>) -> u8
     needs {
         bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, bloodkit.Drop
-        objc.AutoreleasePool, std.sys.Fs, std.sys.Stdio
+        PdfKit, objc.AutoreleasePool, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks
     } fails { bloodkit.Broken } {
     objc.with_autorelease_pool() {
         let gpu = bloodkit.Gpu.open(PAPER)?

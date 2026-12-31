@@ -76,26 +76,50 @@ fn print_script(path: str) -> u8 needs { PdfKit, std.sys.Fs, std.sys.Stdio, std.
     0
 }
 
+/// Pieces one core speaks before it takes more.
+const RUN: u64 = 32
+
+fn speak_run(script: Script, pieces: Vec<Piece>, first: u64, end: u64) -> Result<std.bytes.Bytes, Mute> needs { Speech } {
+    let sound = speak_pieces(script, pieces, first, end) catch { Mute { why } => return .Err(Mute { why }) }
+    .Ok(sound)
+}
+
+fn speak_pieces(script: Script, pieces: Vec<Piece>, first: u64, end: u64) -> std.bytes.Bytes needs { Speech } fails { Mute } {
+    let voice = Voice.open("vendor/voices/en", "en")?
+    defer Voice.close(voice)
+    let sound = std.bytes.Bytes.new()
+    for i in first..end {
+        let p = pieces[i]
+        let pcm = voice.speak(std.text.from_utf8_lossy(script.text.view_range(p.start, p.end)), 7)?
+        push_samples(mut sound, pcm)
+        let quiet: Vec<f32> = Vec.filled(rest_samples(p.rest), 0.0)
+        push_samples(mut sound, quiet)
+    }
+    sound
+}
+
 /// Speaks the first `count` pieces of a book into a WAV file and reports the speed.
 fn speak_sample(path: str, count: u64, to: str) -> u8 needs { PdfKit, Speech, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed, Mute } {
     let script = clean(open_book(path, std.sys.Fs.read(path)?)?)
     let pieces = cut(script)
-    let voice = Voice.open("vendor/voices/en", "en")?
-    defer Voice.close(voice)
-    let sound = std.bytes.Bytes.new()
-    let began = std.perf.now_ns()
-    let first: u64 = 0
-    for i in 0..std.num.min(count, pieces.len()) {
-        let p = pieces[i]
-        let pcm = voice.speak(std.text.from_utf8_lossy(script.text.view_range(p.start, p.end)), 7)?
-        push_samples(mut sound, pcm)
-        if i == 0 { first = (std.perf.now_ns() - began) / 1000000 }
-        let quiet: Vec<f32> = Vec.filled(rest_samples(p.rest), 0.0)
-        push_samples(mut sound, quiet)
+    let n = std.num.min(count, pieces.len())
+    let runs: Vec<u64> = []
+    let at: u64 = 0
+    while at < n {
+        runs.push(at)
+        at += RUN
     }
+    let began = std.perf.now_ns()
+    let parts = std.tasks.par_map_dynamic(runs, 1) { first => speak_run(script, pieces, first, std.num.min(first + RUN, n)) }
     let ms = (std.perf.now_ns() - began) / 1000000
-    let seconds = sound.len() / 2 / RATE.to_u64()
-    std.sys.Stdio.eprintln("$seconds s of audio in $ms ms, first piece after $first ms")
+    let sound = std.bytes.Bytes.new()
+    for part in parts {
+        match part {
+            .Ok(b) => sound.push_bytes(b.view_of())
+            .Err(e) => fail Mute { why: e.why.clone() }
+        }
+    }
+    std.sys.Stdio.eprintln("${sound.len() / 2 / RATE.to_u64()} s of audio in $ms ms")
     let file = wav_header(RATE.to_u64(), sound.len())
     file.push_bytes(sound.view_of())
     std.sys.Fs.write(to, file.view_of().to_vec())?

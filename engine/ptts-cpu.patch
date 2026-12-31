@@ -11,6 +11,20 @@ index 00fcab1..90b3c2c 100644
  # The CPU kernels speech to text runs on: Apple's Accelerate for the float matmuls, and Arm
  # KleidiAI's SME2 kernels for the q8_0 linears on CPUs that have SME2 (a no-op elsewhere).
  # `ios/build-xcframework.sh` turns both on; Phonon's Core ML engine does not use them.
+diff --git a/ptts-ffi/src/cpu.rs b/ptts-ffi/src/cpu.rs
+index 9684469..7d36ea2 100644
+--- a/ptts-ffi/src/cpu.rs
++++ b/ptts-ffi/src/cpu.rs
+@@ -35,6 +35,9 @@ impl Engine {
+         if unit != PTTS_UNIT_CPU {
+             return Err(format!("compute unit {unit} is Apple only; use PTTS_UNIT_CPU"));
+         }
++        // The host runs one engine per core, which beats sharing the cores inside each engine.
++        #[cfg(feature = "cpu-engine")]
++        xn::utils::set_num_threads(1);
+         let normalize = lang.parse::<Normalize>().map_err(|e| e.to_string())?;
+         let config = dir.join("config.json");
+         let cfg = read_config(&config).map_err(|e| e.to_string())?;
 diff --git a/ptts-ffi/src/lib.rs b/ptts-ffi/src/lib.rs
 index 08932b2..2e3737b 100644
 --- a/ptts-ffi/src/lib.rs

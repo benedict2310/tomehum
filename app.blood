@@ -124,9 +124,9 @@ fn App.open(mut a: App, path: str) needs { PdfKit, QueuePlayer, std.sys.Fs, std.
         let script = clean(book)
         let card = Card {
             id
-            file: std.path.file_name_in(std.path.host_flavor(), path) catch { std.NotFound { .. } => "book" }
-            title: if book.title == "" { file_title(path) } else { book.title.clone() }
-            author: book.author.clone()
+            file: one_line(std.path.file_name_in(std.path.host_flavor(), path) catch { std.NotFound { .. } => "book" })
+            title: one_line(if book.title == "" { file_title(path) } else { book.title.clone() })
+            author: one_line(book.author)
             // About 15 letters a second is an unhurried reading pace.
             minutes: script.text.len() / (15 * 60)
             first: script.first

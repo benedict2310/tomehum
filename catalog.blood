@@ -34,6 +34,7 @@ struct Dated {
 
 pub fn Card.made(c: Card) -> bool { c.runs > 0 && c.spoken == c.runs }
 
+/// A card has one field per line.
 fn one_line(s: str) -> str { std.text.replace(std.text.replace(s, "\n", " "), "\r", " ") }
 
 /// One field per line, in the order of the struct.

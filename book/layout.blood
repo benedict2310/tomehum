@@ -153,20 +153,21 @@ fn drop_edges(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
     let pages = leaves(lines)
     let seen: Map<str, u64> = Map.new()
     let keys: Map<u64, str> = Map.new()
-    // The last page that showed each chapter heading at an edge.
+    // The last page that showed each chapter heading.
     let shown: Map<str, u64> = Map.new()
     let fresh: Map<u64, bool> = Map.new()
     for p in pages {
         for i in p.start..p.end {
             let top = i < p.start + EDGE
-            if !top && i + EDGE < p.end { continue }
+            let edge = top || i + EDGE >= p.end
             let chapter = chapter_key(lines[i])
             if chapter != "" {
                 // Repeated on the next page or two, it is a running header after the first.
                 let page = lines[i].page
-                if shown.lookup_str(chapter) is .Some(before) && page <= before + 2 { } else { fresh.insert(i, true) }
+                if shown.lookup_str(chapter) is .Some(before) && page <= before + 2 { } else if edge { fresh.insert(i, true) }
                 shown.insert(chapter, page)
             }
+            if !edge { continue }
             let key = edge_key(lines[i], top)
             let n = seen.lookup_str(key) ?? 0
             seen.insert(key.clone(), n + 1)

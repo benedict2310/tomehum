@@ -223,6 +223,7 @@ fn Book.name_section(mut b: Book, title: str, block: u64) {
         }
         if k + 1 < b.blocks.len() && letters_key("$text${std.text.lower(std.text.from_utf8_lossy(all[b.blocks[k + 1].start..b.blocks[k + 1].end]))}") == want {
             b.blocks[k].kind = .Heading
+            b.blocks[k + 1].kind = .Heading
             return
         }
     }
@@ -256,7 +257,7 @@ fn read_file(mut book: Book, page: [u8], path: str, contents: Vec<Entry>, opens:
         let from = block_of(spots, e.spot, before)
         let to = if n + 1 < here.len() { block_of(spots, contents[here[n + 1]].spot, before) } else { book.blocks.len() }
         last = if is_aside(std.text.lower(e.title.trim())) { .Aside } else { .Unsaid }
-        for k in from..std.num.max(from, to) { if book.blocks[k].place == .Unsaid || last == .Unsaid && book.blocks[k].place == place { book.blocks[k].place = last } }
+        for k in from..std.num.max(from, to) { if last == .Aside || book.blocks[k].place == .Unsaid || last == .Unsaid && book.blocks[k].place == place { book.blocks[k].place = last } }
         book.name_section(e.title.trim(), from)
     }
     last

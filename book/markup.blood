@@ -90,6 +90,12 @@ fn has_word_of(s: str, words: [str]) -> bool {
 }
 
 const NOTES: [str; 9] = ["annotation", "footnote", "footnotes", "endnote", "endnotes", "rearnote", "rearnotes", "doc-footnote", "doc-endnote"]
+/// Shops' own class names put a prefix first, as in "gtxt_footnote".
+fn is_note_class(class: str) -> bool {
+    for w in class.split_whitespace() { if w.ends_with("_footnote") || w.ends_with("-footnote") || w.ends_with("_endnote") || w.ends_with("-endnote") { return true } }
+    has_word_of(class, NOTES)
+}
+
 const NOTE_MARKS: [str; 4] = ["noteref", "doc-noteref", "annoref", "footnote-ref"]
 const CODE: [str; 8] = ["code", "highlight", "snippet", "listing", "programlisting", "screen", "sourcecode", "prettyprint"]
 
@@ -301,7 +307,7 @@ pub fn read_section(mut book: Book, data: [u8], ids: Map<str, bool>, place: Plac
         }
         let types = if closing || inside.len() < 6 { "" } else { "${attribute(inside, "epub:type")} ${attribute(inside, "role")}" }
         let class = if closing || inside.len() < 6 || !(holds(tag) || tag == "p" || tag == "pre") { "" } else { std.text.ascii_lower_str(attribute(inside, "class")) }
-        let note = !closing && ((holds(tag) && tag != "body" && (has_word_of(types, NOTES) || has_word_of(class, NOTES))))
+        let note = !closing && ((holds(tag) && tag != "body" && (has_word_of(types, NOTES) || is_note_class(class))))
         if silent(tag) || note {
             if breaks(tag) {
                 book.shut(start, kind, place_now(held, place))
@@ -357,7 +363,7 @@ pub fn read_section(mut book: Book, data: [u8], ids: Map<str, bool>, place: Plac
         if tag == "code" && !closing && listing is .Some(_) { code = true }
         if breaks(tag) {
             if mute { book.text.truncate(start) }
-            mute = tag == "p" && !closing && has_word_of(class, NOTES)
+            mute = tag == "p" && !closing && is_note_class(class)
             book.shut(start, kind, place_now(held, place))
             start = book.text.len()
             link = .None

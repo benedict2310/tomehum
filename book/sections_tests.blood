@@ -109,3 +109,8 @@ test "a bookmark names a line and leaves out an index" {
     name_lines(mut lines, [Bookmark { title: "2. The Quay", page: 3 }, Bookmark { title: "Index", page: 4 }])
     assert lines[0].named && !lines[1].named && !lines[1].aside && lines[2].aside && lines[3].aside
 }
+
+test "a rule that opens a Markdown file hides nothing" {
+    let b = read_markdown("---\n\nRain.\n\n---\n\nSun.\n")?
+    assert b.block_text(0)? == "Rain." && b.blocks.len() == 2
+}

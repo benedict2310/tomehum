@@ -32,7 +32,7 @@ export class Player {
     this.#audio.onended = () => this.#over();
     // The system can pause as well, for a call or when headphones are pulled out.
     this.#audio.onpause = () => {
-      if (this.#audio.ended || !this.playing || !this.#now) return;
+      if (this.#audio.ended || !this.#audio.paused || !this.playing || !this.#now) return;
       this.playing = false;
       this.onChange();
     };
@@ -70,6 +70,9 @@ export class Player {
     this.#let(this.#now);
     this.#now = null;
     this.#audio.pause();
+    // Without this, playing again would go on with the old run.
+    this.#audio.removeAttribute('src');
+    this.#audio.load();
     this.onChange();
     await this.#fill(turn);
   }
@@ -115,6 +118,7 @@ export class Player {
   }
 
   #over() {
+    if (!this.#now) return;
     if (this.run + 1 >= this.runs.length) {
       this.playing = false;
       this.onEnd();

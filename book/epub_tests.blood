@@ -24,3 +24,10 @@ test "the contents list makes headings and names what is left out" {
     let _ = read_file(mut b, "<p>quays, 9</p>", "b", list, .None, place)?
     assert b.blocks[3].place == .Aside
 }
+
+test "a contents entry can lead into a table that is left out" {
+    let b = Book.new(256)
+    let list: Vec<Entry> = [listed("Quays", "a"), listed("Tides", "b")]
+    let _ = read_file(mut b, "<p>Rain.</p><table><tr><th id='a'>Boat</th><th>Year</th></tr><tr><td>Ann</td><td>1914</td></tr><tr><td id='b'>Eve</td><td>1915</td></tr></table>", "a", list, .None, .Unsaid)?
+    assert b.blocks.len() == 1
+}

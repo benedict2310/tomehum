@@ -211,6 +211,8 @@ fn read_file(mut book: Book, page: [u8], path: str, contents: Vec<Entry>, opens:
     let before = book.blocks.len()
     let spots = read_section(mut book, page, ids, if whole { .Unsaid } else { place })?
     if opens is .Some(o) && o.path == path && book.opens is .None { book.opens = .Some(block_of(spots, o.spot, before)) }
+    // An entry can lead into a table that was left out at the end of the file.
+    for s in mut spots { s.block = std.num.min(s.block, book.blocks.len()) }
     let last = place
     if whole { last = .Unsaid }
     for n in 0..here.len() {

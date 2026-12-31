@@ -155,6 +155,7 @@ fn drop_edges(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
     let keys: Map<u64, str> = Map.new()
     // The last page that showed each chapter heading.
     let shown: Map<str, u64> = Map.new()
+    let latest = ""
     let fresh: Map<u64, bool> = Map.new()
     for p in pages {
         for i in p.start..p.end {
@@ -162,9 +163,11 @@ fn drop_edges(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
             let edge = top || i + EDGE >= p.end
             let chapter = chapter_key(lines[i])
             if chapter != "" {
-                // Repeated on the next page or two, it is a running header after the first.
+                // Repeated on the next page or two, it is a running header after the first. One at the top
+                // repeats the latest heading; any other was only listed in the contents.
                 let page = lines[i].page
-                if shown.lookup_str(chapter) is .Some(before) && page <= before + 2 { } else if edge { fresh.insert(i, true) }
+                if shown.lookup_str(chapter) is .Some(before) && page <= before + 2 && (!top || chapter == latest) { } else if edge { fresh.insert(i, true) }
+                latest = chapter.clone()
                 shown.insert(chapter, page)
             }
             if !edge { continue }

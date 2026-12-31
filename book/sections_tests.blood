@@ -123,3 +123,12 @@ test "Markdown front matter can open with a comment or a blank line" {
     let talk = read_markdown("---\n\n# Chapter 1\n\nTom: Hello.\n\n---\n\nSun.\n")?
     assert talk.blocks.len() == 3
 }
+
+test "text between two rules is not front matter" {
+    for line in ["https://example.com", "10:30", "note: it rained.\n\nThen it stopped."] {
+        let b = read_markdown("---\n\n# Chapter 1\n\n$line\n\n---\n\nSun.\n")?
+        assert b.blocks.len() >= 3 && b.block_text(0)? == "Chapter 1"
+    }
+    let b = read_markdown("---\ntitle: Rain\ntags:\n- sea\nPublish date: 2020\nabout: |\n  Wet.\n---\nSun.\n")?
+    assert b.title == "Rain" && b.blocks.len() == 1
+}

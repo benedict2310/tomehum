@@ -18,14 +18,7 @@ fn read_front(mut book: Book, data: [u8]) -> u64 {
     let i = line_end(data, 0)
     if std.text.from_utf8_lossy(data[0..i]).trim() != "---" { return 0 }
     i += 1
-    // Without a name and a colon under it, the line is a rule between scenes.
-    let first = std.num.min(i, data.len())
-    while first < data.len() && (data[first] == '#' || is_blank(data, first, line_end(data, first))) { first = std.num.min(line_end(data, first) + 1, data.len()) }
-    let k = first
-    while k < data.len() && data[k] != ':' && (is_name(data[k]) || data[k] == '_') { k += 1 }
-    if k <= first || k >= data.len() || data[k] != ':' { return 0 }
-    // Further down, "Tom: Hello" under a heading is more likely speech than a name.
-    if first > i && data[first] >= 'A' && data[first] <= 'Z' { return 0 }
+    if !is_front(data, i) { return 0 }
     while i < data.len() {
         let end = line_end(data, i)
         let line = std.text.from_utf8_lossy(data[i..end])
@@ -39,6 +32,31 @@ fn read_front(mut book: Book, data: [u8]) -> u64 {
         }
     }
     0
+}
+
+/// Whether the lines from `from` to the next `---` are all metadata. Otherwise the rule above them parts two scenes.
+fn is_front(data: [u8], from: u64) -> bool {
+    let i = from
+    let named = false
+    while i < data.len() {
+        let end = line_end(data, i)
+        let line = data[i..end]
+        let text = std.text.from_utf8_lossy(line).trim()
+        if text == "---" || text == "..." { return named }
+        let key: u64 = 0
+        while key < line.len() && line[key] != ':' && (is_name(line[key]) || line[key] == '_') { key += 1 }
+        let has_key = key > 0 && key < line.len() && line[key] == ':' && (key + 1 == line.len() || is_space(line[key + 1]))
+        if has_key && !named {
+            // Under a heading or a blank line, "Tom: Hello" is more likely speech.
+            if i > from && line[0] >= 'A' && line[0] <= 'Z' { return false }
+            named = true
+        }
+        // Values go on in lines set further in, in lists and in closing brackets.
+        let goes_on = named && line.len() > 0 && (is_space(line[0]) || text.starts_with("- ") || text.starts_with("]") || text.starts_with("}") || text.contains(": ") || text.ends_with(":"))
+        if text != "" && !text.starts_with("#") && !has_key && !goes_on { return false }
+        i = end + 1
+    }
+    false
 }
 
 /// The text without footnotes: their marks `[^1]`, and the paragraphs that open with `[^1]:`.

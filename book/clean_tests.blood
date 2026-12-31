@@ -171,3 +171,31 @@ test "after a title page that the book calls its start comes the author's introd
     assert s.line_text(s.first) == "Introduction"
     assert s.line_text(s.first + 17) == "Chapter 1"
 }
+
+fn placed(kind: Kind, place: Place, text: str, mut b: Book) {
+    let at = b.text.len()
+    b.text.push_str(text)
+    b.shut(at, kind, place)
+}
+
+test "a last paragraph after the notes is read, and an advert is not" {
+    for last in [PROSE, "Follow us"] {
+        let b = Book.new(4096)
+        placed(.Heading, .Body, "Chapter 1", mut b)
+        for _ in 0..9 { placed(.Paragraph, .Body, PROSE, mut b) }
+        placed(.Paragraph, .Aside, "3. Ibid. $PROSE", mut b)
+        placed(.Paragraph, .Body, last, mut b)
+        let s = clean(b)
+        assert s.end == (if last == PROSE { 12 } else { 10 })
+    }
+}
+
+test "a number in the contents list is not the first chapter's" {
+    let b = Book.new(4096)
+    placed(.Heading, .Aside, "12", mut b)
+    placed(.Heading, .Body, "The Quay", mut b)
+    for _ in 0..9 { placed(.Paragraph, .Body, PROSE, mut b) }
+    b.opens = .Some(1)
+    let s = clean(b)
+    assert s.line_text(s.first) == "The Quay"
+}

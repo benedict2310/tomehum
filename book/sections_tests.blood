@@ -140,3 +140,10 @@ test "raised digits are a power after a value and a note after a word" {
     assert b.block_text(1)? == "Rain fell here."
     assert b.blocks.len() == 2
 }
+
+test "decimals, hundreds and Greek letters take a power, and years do not" {
+    let b = Book.new(256)
+    read_markup(mut b, "<p>2.5<sup>3</sup> + 100<sup>2</sup> + \u{3b1}<sup>2</sup></p><p>In 1914<sup>2</sup> the \u{3bb}\u{3cc}\u{3b3}\u{3bf}<sup>3</sup> fell.<sup>4</sup></p>")?
+    assert b.block_text(0)? == "2.5\u{b3} + 100\u{b2} + \u{3b1}\u{b2}"
+    assert b.block_text(1)? == "In 1914 the \u{3bb}\u{3cc}\u{3b3}\u{3bf} fell."
+}

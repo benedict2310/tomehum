@@ -662,7 +662,7 @@ fn find_end(s: Script) -> u64 {
         if !head && !turned { continue }
         if end is .Some(_) && !sold && line.place != .Aside {
             // A publisher's advert can call itself an appendix, but has no paragraphs.
-            let back = is_ending(low) || (turned && line.place == .Body && (names_chapter(low) || told_after(s, i) > 0))
+            let back = is_ending(low) || (turned && line.place == .Body && (names_chapter(low) || (line.role == .Prose && line.end - line.start >= TOLD) || told_after(s, i) > 0))
             if !back && !again {
                 if seen.contains(key) || (names_chapter(low) && opens_book(low)) { again = true } else { back = told_after(s, i) >= CHAPTER_SIZE }
             }
@@ -801,7 +801,7 @@ fn with_heading_above(s: Script, i: u64, title: str) -> u64 {
 
 /// A chapter's title alone can look like the start when its number has the line above.
 fn with_number_above(s: Script, i: u64) -> u64 {
-    if i == 0 || s.lines[i - 1].role != .Chapter { return i }
+    if i == 0 || s.lines[i - 1].role != .Chapter || s.lines[i - 1].place == .Aside { return i }
     let above = std.text.lower(s.line_text(i - 1)).trim_matches("[]. ")
     if is_roman(above) || is_number(above) { i - 1 } else { i }
 }

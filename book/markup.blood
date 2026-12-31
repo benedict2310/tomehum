@@ -149,11 +149,17 @@ fn takes_power(s: [u8]) -> bool {
         }
         return s[i] == '('
     }
+    // One Greek letter is a value. More of them are a word.
+    if n > 1 && (s[n - 2] == 0xCE || s[n - 2] == 0xCF) { return n == 2 || !(std.text.is_ascii_alnum(s[n - 3]) || s[n - 3] >= 0x80) || powered(s[0..n - 2]).len() < n - 2 }
     let i = n
     while i > 0 && std.text.is_ascii_alnum(s[i - 1]) { i -= 1 }
     let word = s[i..n]
     if word.len() == 0 { return false }
-    if is_number(std.text.from_utf8_lossy(word)) { return word.len() < 3 && !(i > 0 && s[i - 1] == '.') }
+    if is_number(std.text.from_utf8_lossy(word)) {
+        if i > 0 && s[i - 1] == '.' { return i > 1 && s[i - 2] >= '0' && s[i - 2] <= '9' }
+        // A year or a count takes a note. A hundred or a thousand takes a power.
+        return word.len() < 3 || std.text.from_utf8_lossy(word).trim_matches("0") == "1"
+    }
     for f in ["sin", "cos", "tan", "log"] { if word == std.bytes.of_str(f) { return true } }
     // The letter before may have an accent.
     word.len() < 3 && !(i > 0 && s[i - 1] >= 0x80 && powered(s[0..i]).len() == i) && word != std.bytes.of_str("I")

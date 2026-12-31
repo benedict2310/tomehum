@@ -51,7 +51,7 @@ test "bullets and emphasis are not footnotes" {
 
 test "chapters of one short paragraph stay" {
     let text = ""
-    for n in ["I", "II", "III", "IV", "V", "VI"] { text = "${text}CHAPTER $n\n\nHe slept badly.\n\n" }
+    for n in ["I", "II", "III", "IV", "V", "VI"] { text = "${text}CHAPTER $n\n\nHe slept badly on night $n.\n\n" }
     assert from_lines(text).lines.len() == 12
     assert from_lines("$text$PROSE").lines.len() == 13
 }

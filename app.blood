@@ -1,0 +1,150 @@
+/// The window: a place to drop a book, then the book with its starting line.
+namespace bloodbook
+
+const WINDOW: bloodkit.WindowConfig = bloodkit.WindowConfig { title: "Bloodbook", width: 980.0, height: 720.0, min_width: 640.0, min_height: 480.0 }
+
+const PAPER: str = r#"
+fragment float4 scene_fragment(Full in [[stage_in]], constant Frame &f [[buffer(0)]]) {
+    float3 low = float3(.012, .012, .018), high = float3(.030, .026, .040);
+    float3 color = mix(high, low, in.uv.y);
+    // `pull` is 1 while a file hovers over the window.
+    float2 p = in.uv - float2(.5, .5);
+    color += f.pull * float3(.10, .045, .02) * exp(-5. * dot(p, p));
+    return float4(color, 1.);
+}
+"#
+
+const INK: bloodkit.Ink = bloodkit.Ink { r: 0.93, g: 0.91, b: 0.87, a: 1.0 }
+const QUIET: bloodkit.Ink = bloodkit.Ink { r: 0.93, g: 0.91, b: 0.87, a: 0.55 }
+const FAINT: bloodkit.Ink = bloodkit.Ink { r: 0.93, g: 0.91, b: 0.87, a: 0.10 }
+const EMBER: bloodkit.Ink = bloodkit.Ink { r: 0.95, g: 0.47, b: 0.22, a: 1.0 }
+
+const ROW: f32 = 34.0
+const LEFT: f32 = 48.0
+const LIST_TOP: f32 = 156.0
+
+struct Shelf {
+    title: str
+    author: str
+    script: Script
+    minutes: u64
+}
+
+fn Shelf.empty() -> Shelf {
+    Shelf { title: "", author: "", script: Script { text: std.bytes.Bytes.new(), lines: [] }, minutes: 0 }
+}
+
+struct App {
+    loaded: bool = false
+    shelf: Shelf
+    problem: str = ""
+    /// The first line shown in the list.
+    top: u64 = 0
+    down: bool = false
+    quads: Vec<bloodkit.Quad>
+}
+
+fn App.open(mut a: App, path: str) needs { std.sys.Fs } {
+    a.problem = ""
+    try {
+        let data = std.sys.Fs.read(path)?
+        let book = open_book(path, data)?
+        let script = clean(book)
+        let name = std.path.file_name_in(std.path.host_flavor(), path) catch { std.NotFound { .. } => "Untitled" }
+        // About 15 letters a second is an unhurried reading pace.
+        let minutes = script.text.len() / (15 * 60)
+        a.top = script.first
+        a.loaded = true
+        a.shelf = Shelf {
+            title: if book.title == "" { name } else { book.title.clone() }
+            author: book.author.clone()
+            script
+            minutes
+        }
+    } catch {
+        Unreadable { why } => a.problem = why
+        std.sys.IoError { .. } => a.problem = "This file can't be opened."
+    }
+}
+
+fn solid(x: f32, y: f32, w: f32, h: f32, radius: f32, ink: bloodkit.Ink) -> bloodkit.Quad {
+    bloodkit.Quad { x, y, w, h, radius, ink, kind: bloodkit.SOLID }
+}
+
+/// `s` cut to about `most` letters at a space.
+fn shorten(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let at = most
+    let bytes: [u8] = s
+    while at > 0 && bytes[at] != ' ' { at -= 1 }
+    if at == 0 {
+        at = most
+        while !std.text.is_char_boundary(s, at) { at -= 1 }
+    }
+    "${std.text.from_utf8_lossy(bytes[0..at])}\u{2026}"
+}
+
+fn App.draw(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText } fails { bloodkit.Broken } {
+    a.quads.clear()
+    if a.loaded {
+        let _ = gpu.write(mut a.quads, shorten(a.shelf.title, 60), 26.0, true, LEFT, 78.0, INK)?
+        let hours = a.shelf.minutes / 60
+        let length = if hours > 0 { "about $hours h ${a.shelf.minutes % 60} min" } else { "about ${a.shelf.minutes} min" }
+        let by = if a.shelf.author == "" { length } else { "${a.shelf.author}  \u{b7}  $length" }
+        let _ = gpu.write(mut a.quads, by, 13.0, false, LEFT, 102.0, QUIET)?
+        let _ = gpu.write(mut a.quads, "Reading starts at the marked line. Click another line to start there.", 12.0, false, LEFT, 134.0, QUIET)?
+        let y = LIST_TOP
+        let i = a.top
+        while i < a.shelf.script.lines.len() && y + ROW < f.height {
+            let hot = f.cursor_y >= y && f.cursor_y < y + ROW && f.cursor_x >= 0.0 && f.cursor_x <= f.width
+            if hot && clicked { a.shelf.script.first = i }
+            if hot { a.quads.push(solid(LEFT - 14.0, y, f.width - 2.0 * LEFT + 28.0, ROW, 8.0, FAINT)) }
+            if i == a.shelf.script.first { a.quads.push(solid(LEFT - 14.0, y + 7.0, 3.0, ROW - 14.0, 1.5, EMBER)) }
+            let heads = a.shelf.script.lines[i].role == .Chapter
+            let fit = ((f.width - 2.0 * LEFT) / 7.0).to_u64()
+            let ink = if i < a.shelf.script.first { QUIET } else { INK }
+            let _ = gpu.write(mut a.quads, shorten(a.shelf.script.line_text(i), fit), 14.0, heads, LEFT, y + 22.0, ink)?
+            y += ROW
+            i += 1
+        }
+        return
+    }
+    let w: f32 = 440.0
+    let h: f32 = 200.0
+    let x = (f.width - w) * 0.5
+    let y = (f.height - h) * 0.5
+    a.quads.push(solid(x, y, w, h, 22.0, if f.pull > 0.0 { bloodkit.Ink { a: 0.30, ..EMBER } } else { FAINT }))
+    centre(mut gpu, mut a.quads, if f.pull > 0.0 { "Let go to open" } else { "Drop a book here" }, 24.0, true, f.width, y + 94.0, INK)?
+    centre(mut gpu, mut a.quads, "EPUB, MOBI, PDF, HTML or text", 13.0, false, f.width, y + 124.0, QUIET)?
+    if a.problem != "" { centre(mut gpu, mut a.quads, a.problem, 13.0, false, f.width, y + h + 36.0, EMBER)? }
+}
+
+fn centre(mut gpu: bloodkit.Gpu, mut out: Vec<bloodkit.Quad>, s: str, size: f64, strong: bool, width: f32, y: f32, ink: bloodkit.Ink)
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText } fails { bloodkit.Broken } {
+    let w = gpu.line(s, size, strong)?.advance / gpu.atlas.scale
+    let _ = gpu.write(mut out, s, size, strong, (width - w) * 0.5, y, ink)?
+}
+
+/// Opens the window, with `path` already loaded when there is one.
+pub fn show(path: str, limit: Option<u64>) -> u8
+    needs {
+        bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, bloodkit.Drop
+        objc.AutoreleasePool, std.sys.Fs, std.sys.Stdio
+    } fails { bloodkit.Broken } {
+    objc.with_autorelease_pool() {
+        let gpu = bloodkit.Gpu.open(PAPER)?
+        defer bloodkit.Gpu.close(gpu)
+        let app = App { shelf: Shelf.empty(), quads: Vec.with_capacity(bloodkit.QUADS) }
+        if path != "" { app.open(path) }
+        bloodkit.run_window(WINDOW, limit, mut gpu) { g, _stats, frame, mouse, _dt =>
+            let over = g.dragged is .Over
+            if g.dragged is .Dropped { path } { app.open(path) }
+            let clicked = mouse == .Pressed && !app.down
+            app.down = mouse == .Pressed
+            let f = bloodkit.Frame { pull: if over { 1.0 } else { 0.0 }, ..frame }
+            app.draw(mut g, f, clicked) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("bloodbook: $why") }
+            g.draw(f, app.quads) { _encoder, _slot => () }
+        }?
+    }
+}

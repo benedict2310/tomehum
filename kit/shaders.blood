@@ -140,6 +140,7 @@ float4 sight(Quad q, float2 local, float scale) {
 float4 book(Quad q, float2 local, float scale, texture2d_array<float> covers);
 float4 card(Quad q, float2 p, constant Frame &f);
 float4 glow(Quad q, float2 p);
+float4 icon(Quad q, float2 p, float scale);
 float4 painted(Part in, Quad q, constant Frame &f, texture2d<float> letters, texture2d<float> blur,
                texture2d_array<float> covers) {
     if (q.kind == 0) return glass(q, in.local, in.at.xy, f, blur);
@@ -148,6 +149,7 @@ float4 painted(Part in, Quad q, constant Frame &f, texture2d<float> letters, tex
     if (q.kind == 5) return book(q, in.local, f.scale, covers);
     if (q.kind == 6) return card(q, in.local, f);
     if (q.kind == 7) return glow(q, in.local);
+    if (q.kind == 8) return icon(q, in.local, f.scale);
     float cover = q.kind == 1 ? saturate(.5 - edge(in.local, q.box.zw, q.radius) * f.scale)
                               : letters.sample(smooth, in.sheet / float2(letters.get_width(), letters.get_height())).r;
     return float4(q.ink.rgb, 1) * q.ink.a * cover;

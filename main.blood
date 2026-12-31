@@ -1,4 +1,4 @@
-/// `bloodbook [FILE]` opens the window, and `--seconds N [FILE]` closes it after N seconds.
+/// `audibook [FILE]` opens the window, and `--seconds N [FILE]` closes it after N seconds.
 /// `--read FILE` prints the script with # before headings and - before lines left out, `--render FILE COUNT` speaks its first COUNT files of audio,
 /// and `--export FILE START END M4B` joins the finished audio of a book read from line START to before line END.
 /// `--cover FILE JPEG` saves the picture on a book's cover, or an empty file if it has none.
@@ -12,23 +12,23 @@ pub fn main() -> u8 {
     } {
         run() catch {
             std.sys.IoError { .. } => {
-                std.sys.Stdio.eprintln("bloodbook: could not read the file")
+                std.sys.Stdio.eprintln("audibook: could not read the file")
                 1
             }
             bloodkit.Broken { why } => {
-                std.sys.Stdio.eprintln("bloodbook: $why")
+                std.sys.Stdio.eprintln("audibook: $why")
                 1
             }
             Unreadable { why } => {
-                std.sys.Stdio.eprintln("bloodbook: $why")
+                std.sys.Stdio.eprintln("audibook: $why")
                 1
             }
             Mute { why } => {
-                std.sys.Stdio.eprintln("bloodbook: $why")
+                std.sys.Stdio.eprintln("audibook: $why")
                 1
             }
             std.Malformed { .. } => {
-                std.sys.Stdio.eprintln("bloodbook: the book has broken text")
+                std.sys.Stdio.eprintln("audibook: the book has broken text")
                 1
             }
         }

@@ -1,4 +1,4 @@
-/// Bloodbook: books to audiobooks with local voices. kit/ comes from BloodKit (MIT).
+/// Audibook: books to audiobooks with local voices. kit/ comes from BloodKit (MIT).
 Package {
     name: "bloodbook"
     version: "0.1.0"

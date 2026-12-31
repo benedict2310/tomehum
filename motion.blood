@@ -1,0 +1,77 @@
+/// Movement in the window: values that ease to where they belong, and books in space.
+namespace bloodbook
+
+/// `now` on its way to `to`. The same time brings it equally far at any frame rate.
+fn eased(now: f32, to: f32, speed: f32, dt: f32) -> f32 {
+    let next = to + (now - to) * std.f32.exp(0.0 - speed * dt)
+    if std.f32.abs(next - to) < 0.001 { to } else { next }
+}
+
+/// How warm each button and card is under the pointer.
+struct Feel {
+    warm: Map<str, f32> = Map.new()
+    /// Seconds since the last frame, or 0 when a frame is drawn again.
+    dt: f32 = 0.0
+    /// The reader asked macOS for less motion, so everything is at once where it belongs.
+    still: bool = false
+    /// Something has not arrived yet.
+    busy: bool = false
+}
+
+fn Feel.to(mut f: Feel, now: f32, to: f32, speed: f32) -> f32 {
+    if f.still || now == to { return to }
+    f.busy = true
+    eased(now, to, speed, f.dt)
+}
+
+fn Feel.touch(mut f: Feel, what: str, hot: bool) -> f32 {
+    let was = f.warm.lookup_str(what) ?? 0.0
+    let now = f.to(was, if hot { 1.0 } else { 0.0 }, 14.0)
+    if now != was { f.warm.insert(what.clone(), now) }
+    now
+}
+
+/// Where a book stands: its middle, its height and which way it faces.
+@derive(Copy)
+struct Pose {
+    x: f32
+    y: f32
+    size: f32
+    turn: f32 = 0.5
+    lean: f32 = -0.1
+}
+
+/// On the way from `a` to `b`, turning its cover to the reader in passing.
+fn Pose.between(a: Pose, b: Pose, t: f32) -> Pose {
+    let over = std.f32.sin(t * 3.14159)
+    Pose {
+        x: std.f32.lerp(a.x, b.x, t)
+        y: std.f32.lerp(a.y, b.y, t) - 14.0 * over
+        size: std.f32.lerp(a.size, b.size, t) + 12.0 * over
+        turn: std.f32.lerp(a.turn, b.turn, t) - 0.7 * over
+        lean: std.f32.lerp(a.lean, b.lean, t)
+    }
+}
+
+/// Faces the pointer as far as the book is `warm`.
+fn Pose.toward(p: Pose, f: bloodkit.Frame, warm: f32) -> Pose {
+    let across = std.num.max(-1.0, std.num.min((f.cursor_x - p.x) / 160.0, 1.0))
+    let down = std.num.max(-1.0, std.num.min((f.cursor_y - p.y) / 60.0, 1.0))
+    Pose { turn: p.turn - warm * (0.22 + 0.16 * across), lean: p.lean + warm * 0.14 * down, size: p.size * (1.0 + 0.05 * warm), ..p }
+}
+
+const CLOTHS: [bloodkit.Ink; 8] = [
+    bloodkit.Ink { r: 0.219, g: 0.028, b: 0.024, a: 1.0 }, bloodkit.Ink { r: 0.024, g: 0.071, b: 0.151, a: 1.0 }
+    bloodkit.Ink { r: 0.028, g: 0.101, b: 0.065, a: 1.0 }, bloodkit.Ink { r: 0.167, g: 0.065, b: 0.018, a: 1.0 }
+    bloodkit.Ink { r: 0.101, g: 0.036, b: 0.136, a: 1.0 }, bloodkit.Ink { r: 0.045, g: 0.045, b: 0.060, a: 1.0 }
+    bloodkit.Ink { r: 0.018, g: 0.108, b: 0.129, a: 1.0 }, bloodkit.Ink { r: 0.247, g: 0.101, b: 0.040, a: 1.0 }
+]
+
+/// The book with id `id`. The id also picks its cloth and cover drawing, so it always looks the same.
+fn volume(id: str, p: Pose) -> bloodkit.Quad {
+    let sum: u64 = 7
+    let bytes: [u8] = id
+    for b in bytes { sum = (sum * 31 + b.to_u64()) % 1000003 }
+    let art = (sum / 8 % 5).to_f32() + (sum / 40 % 90).to_f32() / 100.0
+    bloodkit.book(p.x, p.y, p.size, p.turn, p.lean, art, CLOTHS[sum % 8])
+}

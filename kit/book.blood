@@ -1,0 +1,168 @@
+/// Quads with depth: a hardcover book, a card that catches light from the pointer, and a glow.
+namespace bloodkit
+
+pub const BOOK: f32 = 5.0
+pub const CARD: f32 = 6.0
+pub const GLOW: f32 = 7.0
+
+/// Room around a book for its shadow and its turned corners, in book heights.
+const BOOK_ROOM: f32 = 1.6
+
+/// A book `size` points tall around (x, y). `turn` and `lean` are in radians; at 0 the cover faces the
+/// reader. `art` picks the drawing on the cover: the whole part which one, the rest how it varies.
+pub fn book(x: f32, y: f32, size: f32, turn: f32, lean: f32, art: f32, ink: Ink) -> Quad {
+    let reach = size * BOOK_ROOM
+    Quad { x: x - reach * 0.5, y: y - reach * 0.5, w: reach, h: reach, u: turn, v: lean, across: art, ink, kind: BOOK, radius: size }
+}
+
+/// Fades quads from `from` on outside `top` to `bottom`, so a list can slide under what is around it.
+pub fn clip(mut quads: Vec<Quad>, from: u64, top: f32, bottom: f32) {
+    for i in from..quads.len() {
+        quads[i].pad_a = top
+        quads[i].pad_b = bottom
+    }
+}
+
+const DEPTH_SHADERS: str = r#"
+// ---- A hardcover book, traced through its own little box of space. One unit is its height.
+constant float3 BOOK_SIZE = float3(.34, .5, .07);
+float slab(float3 p, float3 size, float round) {
+    float3 q = abs(p) - size + round;
+    return length(max(q, 0)) + min(max(q.x, max(q.y, q.z)), 0.) - round;
+}
+float boards(float3 p) {
+    float3 b = BOOK_SIZE;
+    float covers = slab(float3(p.x, p.y, abs(p.z) - b.z), float3(b.x, b.y, .009), .006);
+    float bow = .02 * (1 - min(p.z * p.z / (b.z * b.z), 1.));
+    float spine = slab(float3(p.x + b.x + bow, p.yz), float3(.01, b.y, b.z + .009), .008);
+    return min(covers, spine);
+}
+float pages(float3 p) {
+    float3 b = BOOK_SIZE;
+    return slab(p + float3(.012, 0, 0), float3(b.x - .012, b.y - .018, b.z - .004), .003);
+}
+float whole(float3 p) { return min(boards(p), pages(p)); }
+
+// 1 on a line `wide` across, softened over `soft`.
+float stroke(float d, float wide, float soft) { return 1 - smoothstep(wide * .5, wide * .5 + soft, abs(d)); }
+float2 spun(float2 p, float a) { return float2(p.x * cos(a) - p.y * sin(a), p.x * sin(a) + p.y * cos(a)); }
+
+/// Where the cover is stamped with foil. `p` is centred, one unit tall; `soft` is a pixel.
+float stamped(float2 p, float art, float soft) {
+    float kind = floor(art), vary = fract(art), wide = .009;
+    soft *= 1.2;
+    float box = edge(p, float2(.55, .87), .03);
+    float ink = stroke(box, wide, soft);
+    float inside = saturate(-(box + .035) / soft);
+    float d = 1;
+    if (kind == 0) { // A sun over water.
+        float2 q = p - float2(0, -.13);
+        float r = length(q), a = atan2(q.y, q.x), n = 12 + floor(vary * 3) * 4;
+        ink = max(ink, saturate((.085 - r) / soft));
+        float ray = abs(fract(a / (2 * M_PI_F) * n) - .5) * 2 * M_PI_F * r / n;
+        ink = max(ink, stroke(ray, wide, soft) * step(.115, r) * step(r, .19 + .03 * vary));
+        for (int i = 0; i < 4; ++i) {
+            float wave = p.y - .13 - i * .06 - .012 * sin(p.x * 26 + i * 1.9 + vary * 6);
+            ink = max(ink, stroke(wave, wide, soft) * inside);
+        }
+    } else if (kind == 1) { // Arches.
+        float2 q = float2(p.x, min(p.y - .02, 0.));
+        float r = length(q);
+        for (int i = 0; i < 4; ++i) d = min(d, abs(r - .07 - i * .05));
+        ink = max(ink, stroke(d, wide, soft) * step(p.y, .3));
+        ink = max(ink, stroke(p.y - .3, wide, soft) * step(abs(p.x), .225));
+        ink = max(ink, saturate((.022 - length(p - float2(0, -.02))) / soft));
+    } else if (kind == 2) { // Hills under a moon.
+        float2 q = p - float2(.09 - .18 * vary, -.23);
+        ink = max(ink, saturate(min(.075 - length(q), length(q - float2(.035, -.02)) - .07) / soft));
+        for (int i = 0; i < 6; ++i) {
+            float hill = p.y - .03 - i * .06 + (.07 - i * .008) * sin(p.x * (7 + i) + vary * 20 + i * 2.1);
+            ink = max(ink, stroke(hill, wide, soft) * inside);
+        }
+    } else if (kind == 3) { // Diamonds in an oval.
+        float oval = (length(p / float2(.21, .32)) - 1) * .21;
+        float2 g = abs(fract(spun(p, M_PI_F / 4) * (9 + floor(vary * 3))) - .5);
+        ink = max(ink, stroke((.5 - max(g.x, g.y)) / (9 + floor(vary * 3)), wide * .8, soft) * saturate(-(oval + .02) / soft));
+        ink = max(ink, stroke(oval, wide * 1.4, soft));
+    } else { // A star in rings.
+        float2 q = spun(p - float2(0, -.05), vary * .8);
+        float r = length(q), a = atan2(q.y, q.x);
+        float point = r - .055 - .085 * pow(abs(cos(a * 4)), 7.);
+        ink = max(ink, saturate(-point / soft));
+        ink = max(ink, stroke(r - .18, wide, soft));
+        ink = max(ink, stroke(r - .2, wide * .6, soft));
+        ink = max(ink, stroke(abs(p.y) - .33, wide, soft) * step(abs(p.x), .12));
+    }
+    return ink;
+}
+
+float4 book(Quad q, float2 local, float scale) {
+    float2 s = local / q.radius;
+    float px = 1 / (q.radius * scale);
+    float turn = q.sheet.x, lean = q.sheet.y;
+    float3x3 spin = float3x3(float3(cos(turn), 0, -sin(turn)), float3(0, 1, 0), float3(sin(turn), 0, cos(turn)));
+    float3x3 nod = float3x3(float3(1, 0, 0), float3(0, cos(lean), sin(lean)), float3(0, -sin(lean), cos(lean)));
+    float3x3 pose = spin * nod;
+    float3 from = pose * float3(s * .72, -2), way = pose * normalize(float3(s * .14, 1));
+    // The nearest approach also colours the pixels the edge only grazes.
+    float t = 1.3, near = 1, best = t;
+    for (int i = 0; i < 44 && t < 2.8; ++i) {
+        float d = whole(from + way * t);
+        if (d < near) { near = d; best = t; }
+        if (d < .0006) break;
+        t += d;
+    }
+    float cover = saturate(1 - near / px);
+    float3 color = 0;
+    if (cover > 0) {
+        float3 p = from + way * best;
+        float2 e = float2(.0015, 0);
+        float3 n = normalize(float3(whole(p + e.xyy) - whole(p - e.xyy), whole(p + e.yxy) - whole(p - e.yxy), whole(p + e.yyx) - whole(p - e.yyx)) + 1e-6);
+        float3 lamp = pose * normalize(float3(-.5, -.75, -.85));
+        float lit = .34 + .78 * saturate(dot(n, lamp));
+        float shine = pow(saturate(dot(reflect(way, n), lamp)), 24.);
+        if (pages(p) < boards(p)) {
+            float leaf = hash(float2(floor(p.z * 170), 3)) - .5;
+            float shut = saturate(boards(p) / .02);
+            color = float3(.93, .87, .76) * (lit * .8 + .08 * leaf * saturate(.004 / px)) * (.55 + .45 * shut);
+        } else {
+            float2 at = p.xy + float2(-.012, 0);
+            bool front = n.z < -.6;
+            float weave = hash(floor(p.xy * 300)) * .5 + hash(floor(p.yz * 300) + 9) * .5 - .5;
+            color = q.ink.rgb * (lit + .10 * weave * saturate(.0045 / px)) + .05 * shine;
+            float foil = 0;
+            if (front) {
+                color *= 1 - .3 * exp(-pow((p.x + .295) / .012, 2.));
+                foil = stamped(at, q.sheet.z, px);
+            } else if (n.x < -.5) {
+                foil = max(stroke(abs(p.y) - .38, .012, px), stroke(abs(p.y) - .35, .006, px)) * step(abs(p.z), .06);
+            }
+            // Foil flashes along a band that wanders over the cover as the book turns.
+            float band = exp(-pow((p.x + p.y * .6 + turn * .9 - lean * .8 - .1) / .2, 2.));
+            color = mix(color, float3(.98, .76, .46) * (.42 + .42 * lit + .6 * band), foil * (front ? .92 : .8));
+        }
+    }
+    float fallen = edge(s * .72 - float2(.03, .08), float2(.46 * cos(turn) + .14 * abs(sin(turn)), .74), .12);
+    float shade = .62 * exp(-pow(max(fallen + .08, 0.) / .15, 1.6)) * saturate((.8 - max(abs(s.x), abs(s.y))) / .15);
+    return float4(color * cover, cover + shade * (1 - cover)) * q.ink.a;
+}
+
+// ---- A card whose rim and face catch light from the pointer. sheet.x is how warm it is, 0 to 1.
+float4 card(Quad q, float2 p, constant Frame &f) {
+    float d = edge(p, q.box.zw, q.radius), inside = saturate(.5 - d * f.scale);
+    float2 at = q.box.xy + q.box.zw / 2 + p;
+    float reach = length(at - f.cursor) / 150, light = exp(-reach * reach) * q.sheet.x;
+    float rim = saturate(1 - abs(d + .6) / .9);
+    float a = q.ink.a * (1.15 - .3 * (p.y / q.box.w + .5)) + .030 * light + .022 * q.sheet.x;
+    a += rim * (.03 + .04 * saturate(-p.y / q.box.w * 2) + .30 * light);
+    float3 c = mix(q.ink.rgb, float3(1, .80, .60), saturate(rim * light));
+    return float4(c, 1) * a * inside;
+}
+
+// ---- Soft light that thins out from the middle of its box.
+float4 glow(Quad q, float2 p) {
+    float r = length(p / q.box.zw) * 2;
+    float a = exp(-r * r * 4) * saturate((1 - r) * 3) * q.ink.a;
+    return float4(q.ink.rgb * a, a * .3);
+}
+"#

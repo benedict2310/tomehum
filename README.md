@@ -8,6 +8,8 @@ Drop an EPUB, MOBI, PDF, HTML or text book on the window and listen to it. Every
 - Keeps a library: its own copy of every book, how far you are, and the audio made so far. Removing a book deletes all of that, after asking.
 - "Show in Finder" saves a finished book as one chaptered M4B in `Music/Bloodbook` and selects it, ready to copy anywhere.
 
+With "Reduce motion" on in macOS, the window keeps still.
+
 English only so far. Copy-protected books and scanned PDFs can't be read.
 
 ## Voices
@@ -29,4 +31,4 @@ sh build.sh          # build/Bloodbook.app
 sh check.sh          # checks, lint and tests
 ```
 
-`kit/` is BloodKit with accented text, file drop, background callbacks and the space key added. Its licence is in `third_party/`.
+`kit/` is BloodKit with accented text, file drop, background callbacks, the space key, 3D books and lit cards added. Its licence is in `third_party/`.

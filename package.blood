@@ -31,6 +31,8 @@ Package {
             "CGBitmapContextGetData", "CGContextSetGrayFillColor", "CFRelease",
             "NSMutableDictionary", "NSNumber", "numberWithBool:", "setObject:forKey:", "CFAttributedStringCreate",
             "CTLineCreateWithAttributedString", "CTTypesetterCreateWithAttributedString", "CTTypesetterSuggestLineBreak", "CTLineGetTypographicBounds", "CTLineDraw", "CGContextSetTextPosition",
+            // Reduce motion
+            "NSWorkspace", "sharedWorkspace", "accessibilityDisplayShouldReduceMotion",
             // File drops
             "NSArray", "NSURL", "arrayWithObject:", "registerForDraggedTypes:", "draggingPasteboard", "stringForType:",
             "URLWithString:", "path", "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod",
@@ -41,7 +43,7 @@ Package {
             // Voice
             "ptts_*", "audiocpp_*", "bb_take_audio", "memset",
             // Audio files
-            "ExtAudioFileCreateWithURL", "ExtAudioFileSetProperty", "ExtAudioFileWrite", "ExtAudioFileDispose",
+            "ExtAudioFileCreateWithURL", "ExtAudioFileOpenURL", "ExtAudioFileRead", "ExtAudioFileSetProperty", "ExtAudioFileWrite", "ExtAudioFileDispose",
             // Playback
             "AVQueuePlayer", "AVPlayerItem", "playerItemWithURL:", "insertItem:afterItem:", "removeAllItems", "currentItem",
             "currentTime", "seekToTime:", "play", "pause", "setDefaultRate:",

@@ -1,0 +1,22 @@
+namespace bloodbook
+
+test "easing goes equally far at any frame rate" {
+    let slow = eased(0.0, 1.0, 6.0, 0.1)
+    let fast: f32 = 0.0
+    for _ in 0..10 { fast = eased(fast, 1.0, 6.0, 0.01) }
+    assert std.f32.abs(slow - fast) < 0.001
+    assert eased(0.9995, 1.0, 6.0, 0.01) == 1.0
+}
+
+test "with less motion everything is at once in place" {
+    let f = Feel { dt: 0.01, still: true }
+    assert f.to(0.0, 1.0, 6.0) == 1.0
+    assert !f.busy
+}
+
+test "a flying book starts and lands where it should" {
+    let a = Pose { x: 10.0, y: 20.0, size: 70.0 }
+    let b = Pose { x: 50.0, y: 90.0, size: 86.0 }
+    assert a.between(b, 0.0).x == 10.0 && a.between(b, 0.0).size == 70.0
+    assert std.f32.abs(a.between(b, 1.0).y - 90.0) < 0.01
+}

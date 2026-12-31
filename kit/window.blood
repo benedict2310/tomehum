@@ -136,7 +136,7 @@ pub fn run_window(config: WindowConfig, limit: Option<u64>, mut gpu: Gpu,
     while open {
         objc.with_autorelease_pool() {
             let seen = Mac.occlusion(window) & ON_SCREEN != 0
-            open = pump(app, mode, if seen { 0.0 } else { 0.25 }, mut touch)
+            open = pump(app, mode, if seen { gpu.rest } else { 0.25 }, mut touch)
             let away = Mac.miniaturized(window) || Mac.hidden(app)
             if !Mac.visible(window) && !away { open = false }
             if limit is .Some(n) && seconds_since(start) >= n.to_f64() { open = false }

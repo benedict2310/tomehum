@@ -346,35 +346,51 @@ pub fn read_section(mut book: Book, data: [u8], ids: Map<str, bool>, place: Plac
 
 fn place_now(held: Vec<Held>, place: Place) -> Place { if held.len() > 0 { held[held.len() - 1].place } else { place } }
 
+/// The next `<` at or after `from` that opens a tag, past comments.
+fn next_tag(data: [u8], from: u64) -> u64 {
+    let i = find_byte(data, from, '<')
+    while data[i..data.len()].starts_with(std.bytes.of_str("<!--")) {
+        i += 4
+        while i < data.len() && !data[i..data.len()].starts_with(std.bytes.of_str("-->")) { i += 1 }
+        i = find_byte(data, i, '<')
+    }
+    i
+}
+
+/// Whether the tag at `i` is `tag`, such as "main" or "/main".
+fn is_tag(data: [u8], i: u64, tag: str) -> bool {
+    let to = i + 1 + tag.len()
+    to < data.len() && !is_name(data[to]) && std.text.ascii_lower_str(std.text.from_utf8_lossy(data[i + 1..to])) == tag
+}
+
 /// The part of a web page that holds its text, without menus and footers.
 pub fn main_part(data: [u8]) -> [u8] {
-    let found: Option<(u64, u64)> = .None
-    let i = find_byte(data, 0, '<')
-    while i + 5 < data.len() {
-        if std.text.ascii_lower_str(std.text.from_utf8_lossy(data[i + 1..i + 5])) == "main" && !is_name(data[i + 5]) {
-            if found is .Some(_) { return data }
-            let end = raw_end(data, i + 1, "main")
-            found = .Some((i, end))
-            i = end
+    let from: Option<u64> = .None
+    let to = data.len()
+    let i = next_tag(data, 0)
+    while i < data.len() {
+        if is_tag(data, i, "main") {
+            if from is .Some(_) { return data }
+            from = .Some(i)
         }
-        i = find_byte(data, std.num.min(i + 1, data.len()), '<')
+        if is_tag(data, i, "/main") { to = i }
+        i = next_tag(data, i + 1)
     }
-    let .Some((from, to)) = found else { return data }
-    data[from..to]
+    let .Some(k) = from else { return data }
+    if to > k { data[k..to] } else { data }
 }
 
 /// The `<title>` of a page, or "".
 pub fn page_title(data: [u8]) -> str {
-    let i = find_byte(data, 0, '<')
-    while i + 6 < data.len() {
-        let tag = std.text.ascii_lower_str(std.text.from_utf8_lossy(data[i + 1..i + 6]))
-        if tag == "body " || tag == "body>" { return "" }
-        if tag == "title" {
+    let i = next_tag(data, 0)
+    while i < data.len() {
+        if is_tag(data, i, "body") { return "" }
+        if is_tag(data, i, "title") {
             let from = std.num.min(tag_end(data, i) + 1, data.len())
             let words = html.decode_entities(std.text.from_utf8_lossy(data[from..std.num.max(raw_end(data, from, "title"), from)])).split_whitespace()
             return std.text.join(words, " ")
         }
-        i = find_byte(data, i + 1, '<')
+        i = next_tag(data, i + 1)
     }
     ""
 }

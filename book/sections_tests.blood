@@ -96,11 +96,11 @@ test "Markdown reads as text" {
 }
 
 test "a page's title and its main part" {
-    let s = "<html><head><title>The\n Quay &amp; I</title></head><body><div>Menu</div><main id=a><p>Rain.</p></main><div>Imprint</div>"
+    let s = "<html><head><title>The\n Quay &amp; I</title></head><body><div>Menu</div><main id=a><p>Rain.</p><!-- </main> --><p>Sun.</p></main><div>Imprint</div>"
     assert page_title(s) == "The Quay & I"
     let b = Book.new(64)
     read_markup(mut b, main_part(s))?
-    assert b.blocks.len() == 1
+    assert b.blocks.len() == 2
 }
 
 test "a bookmark names a line and leaves out an index" {

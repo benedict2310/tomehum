@@ -85,3 +85,15 @@ test "a short paragraph under a table or between two stays" {
     for t in 0..2 { assert s.contains("in house $t.") && s.contains("on roof $t.") }
     assert !s.contains("cell")
 }
+
+/// How many lines are left of two halves on one row.
+fn joined(left: str, tall: f64, right: str, flat: f64) -> u64 {
+    join_rows([PrintLine { page: 0, x: 35.0, y: 209.0, size: tall, text: left.clone() }, PrintLine { page: 0, x: 305.0, y: 209.0, size: flat, text: right.clone() }]).len()
+}
+
+test "halves of a line join only at a raised number" {
+    assert joined("on the work of Christian Suter,1", 13.0, ", we", 11.5) == 1
+    assert joined("the exercise of the option price.", 11.8, "10It may", 13.4) == 1
+    assert joined("the first column of the page", 13.0, "Another column", 11.5) == 2
+    assert joined("the first column of the page", 11.5, "10 boats", 13.0) == 2
+}

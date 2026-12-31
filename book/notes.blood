@@ -24,6 +24,18 @@ fn sheet(lines: Vec<PrintLine>, start: u64, end: u64, plain: f64) -> Sheet {
     Sheet { start, end, size: if slight { plain } else { size }, slight }
 }
 
+/// Whether a raised number stands where two halves meet: "Suter,1" and ", we", or "price." and "10It may".
+fn parts_at_mark(left: PrintLine, right: PrintLine) -> bool {
+    let a: [u8] = left.text
+    let b: [u8] = right.text
+    if a.len() < 3 || b.len() == 0 { return false }
+    if right.size > left.size { return b[0] >= '1' && b[0] <= '9' && note_number(right.text) > 0 && b.len() > 2 && !is_space(b[1]) && b[1] != '.' && b[2] != '.' }
+    let i = a.len()
+    while i > 0 && a[i - 1] >= '0' && a[i - 1] <= '9' { i -= 1 }
+    let next = b[0] == ',' || b[0] == '.' || b[0] == ';' || b[0] == ':' || (b[0] >= 'a' && b[0] <= 'z')
+    i < a.len() && i > 0 && !is_space(a[i - 1]) && next
+}
+
 /// Joins the halves of a printed line that a raised number parts. The half with the number is taller.
 fn join_rows(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
     let out: Vec<PrintLine> = Vec.with_capacity(lines.len())
@@ -32,7 +44,7 @@ fn join_rows(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
         if n > 0 && out[n - 1].page == line.page && std.f64.abs(out[n - 1].y - line.y) < 1.5 && line.x > out[n - 1].x + 40.0 {
             let tall = std.f64.max(out[n - 1].size, line.size)
             let flat = std.f64.min(out[n - 1].size, line.size)
-            if tall > flat * 1.08 && tall < flat * 1.25 && out[n - 1].text.len() > 20 {
+            if tall > flat * 1.08 && tall < flat * 1.25 && out[n - 1].text.len() > 20 && parts_at_mark(out[n - 1], line) {
                 out[n - 1].text = "${out[n - 1].text}${line.text}"
                 out[n - 1].size = flat
                 continue

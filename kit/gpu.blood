@@ -68,6 +68,10 @@ pub struct Gpu {
     panel: Obj
     letters: Obj
     pub atlas: Atlas
+    /// Lines drawn by `Gpu.write`.
+    lines: Lines
+    /// The file drag over the window this frame.
+    pub dragged: Dragged = .No
     /// Points the platform covers at each edge: a title bar, a notch or a home indicator.
     pub safe: Insets = Insets {}
     /// Set by the first `resize`.
@@ -164,6 +168,7 @@ fn open_layer(scene_source: str, layer: Obj) -> Gpu needs { Mac, Metal, CoreText
         panel: pipeline(device, library, "panel_vertex", "panel_fragment", FORMAT_SCREEN, .Over)?
         letters
         atlas
+        lines: Lines.new()
         finish: pipeline(device, library, "full_vertex", "finish_fragment", FORMAT_SCREEN, .Replace)?
         slots
     }

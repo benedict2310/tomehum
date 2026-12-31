@@ -29,6 +29,12 @@ Package {
             "CTFontCreateUIFontForLanguage", "CTFontGetAscent", "CTFontGetDescent", "CTFontGetGlyphsForCharacters",
             "CTFontGetAdvancesForGlyphs", "CTFontDrawGlyphs", "CGColorSpaceCreateDeviceGray", "CGBitmapContextCreate",
             "CGBitmapContextGetData", "CGContextSetGrayFillColor", "CFRelease",
+            "NSMutableDictionary", "NSNumber", "numberWithBool:", "setObject:forKey:", "CFAttributedStringCreate",
+            "CTLineCreateWithAttributedString", "CTLineGetTypographicBounds", "CTLineDraw", "CGContextSetTextPosition",
+            // File drops
+            "NSArray", "NSURL", "arrayWithObject:", "registerForDraggedTypes:", "draggingPasteboard", "stringForType:",
+            "URLWithString:", "path", "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod",
+            "objc_setAssociatedObject", "objc_getAssociatedObject", "bk_drag_enter", "bk_drag_exit", "bk_drag_drop",
             // Metal
             "MTLCreateSystemDefaultDevice", "CAMetalLayer", "MTLRenderPassDescriptor", "MTLRenderPipelineDescriptor",
             "MTLTextureDescriptor", "setDevice:", "setPixelFormat:", "setDrawableSize:", "setContentsScale:",

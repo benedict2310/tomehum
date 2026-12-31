@@ -37,9 +37,9 @@ fn add_menu(app: Obj, title: str) needs { Mac } fails { Broken } {
     Mac.release(bar)
 }
 
-fn open_window(layer: Obj, config: WindowConfig) -> Obj needs { Mac } fails { Broken } {
+fn open_window(layer: Obj, config: WindowConfig) -> Obj needs { Mac, Drop } fails { Broken } {
     let at = objc.CgRect.new(0.0, 0.0, config.width, config.height)
-    let window = Mac.init_window(Mac.alloc(Mac.window_class()), at, TITLED_CLOSABLE_MINI_RESIZABLE_FULL, BUFFERED, false)
+    let window = Mac.init_window(Mac.alloc(drop_window_class()), at, TITLED_CLOSABLE_MINI_RESIZABLE_FULL, BUFFERED, false)
     Mac.set_released_when_closed(window, false)
     Mac.set_title(window, text(config.title)?)
     Mac.set_clear_titlebar(window, true)
@@ -48,6 +48,7 @@ fn open_window(layer: Obj, config: WindowConfig) -> Obj needs { Mac } fails { Br
     let view = Mac.content(window)
     Mac.set_layer(view, layer)
     Mac.set_wants_layer(view, true)
+    Drop.accept(window, Drop.array(Drop.array_class(), file_type()))
     Mac.center(window)
     Mac.show(window, .None)
     window
@@ -89,7 +90,7 @@ fn seconds_since(start: u64) -> f64 { (std.perf.now_ns() - start).to_f64() / 1.0
 /// The frame runs under the title bar. `gpu.safe` says how much of each edge to keep clear.
 pub fn run_window(config: WindowConfig, limit: Option<u64>, mut gpu: Gpu,
                   render: (mut Gpu, Stats, Frame, Mouse, f32) -> bool) -> u8
-    needs { Mac, Metal, CoreText, objc.AutoreleasePool, std.sys.Stdio } fails { Broken } {
+    needs { Mac, Metal, CoreText, Drop, objc.AutoreleasePool, std.sys.Stdio } fails { Broken } {
     let app = Mac.shared(Mac.app_class())
     let _ = Mac.set_policy(app, 0)
     let mode = Mac.retain(text("kCFRunLoopDefaultMode")?)
@@ -135,6 +136,7 @@ pub fn run_window(config: WindowConfig, limit: Option<u64>, mut gpu: Gpu,
                 let x = mouse.x.to_f32()
                 let y = height - mouse.y.to_f32()
                 let inside = x >= 0.0 && y >= 0.0 && x <= width && y <= height
+                gpu.dragged = take_drop(window)
                 let waited = gpu.waited
                 if render(mut gpu, stats, Frame {
                     width, height, time, scale: scale.to_f32(), cursor_x: x, cursor_y: y, pull: 0.0

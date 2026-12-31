@@ -2,7 +2,7 @@
 /// says where each one goes.
 namespace bloodkit
 
-pub const SHEET: u64 = 1024
+pub const SHEET: u64 = 4096
 const FIRST: u8 = 32
 const LETTERS: u64 = 95
 /// Pixels left empty around each letter. The tail of a large `j` reaches a few pixels out of its own box.
@@ -114,7 +114,7 @@ fn cut(sheet: Obj, kind: u32, size: f64, top: f64) -> (Face, f64) needs { CoreTe
         places.push(objc.CgPoint.new(x + MARGIN, side - y - ascent))
         x += w
     }
-    if y + height > side { fail Broken { why: "the letters do not fit their sheet" } }
+    if y + height > LINES_TOP.to_f64() { fail Broken { why: "the letters do not fit their sheet" } }
     CoreText.draw(font, glyphs, places, LETTERS, sheet)
     (Face { ascent: ascent.to_f32(), letters }, y + height)
 }

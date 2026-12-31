@@ -49,6 +49,21 @@ fn silent(tag: str) -> bool {
     match tag { "script" | "style" | "head" | "nav" | "svg" | "math" | "template" | "noscript" => true, _ => false }
 }
 
+/// Tags whose contents are not markup: a `<` in them opens nothing.
+fn is_raw(tag: str) -> bool { tag == "script" || tag == "style" }
+
+/// Where `</tag` starts, at or after `from`. `tag` is lower case.
+fn raw_end(data: [u8], from: u64, tag: str) -> u64 {
+    let name: [u8] = tag
+    let i = find_byte(data, from, '<')
+    while i < data.len() {
+        let to = i + 2 + name.len()
+        if to <= data.len() && data[i + 1] == '/' && std.text.ascii_lower_str(std.text.from_utf8_lossy(data[i + 2..to])) == tag { return i }
+        i = find_byte(data, i + 1, '<')
+    }
+    i
+}
+
 fn push_text(mut book: Book, raw: str, start: u64) {
     let plain = html.decode_entities(raw)
     let bytes: [u8] = plain
@@ -91,6 +106,10 @@ pub fn read_markup(mut book: Book, data: [u8]) fails { std.Malformed } {
         if to == from { continue }
         let tag = std.text.ascii_lower_str(std.text.from_utf8_slice(data[from..to])?)
         let alone = end > open && data[end - 1] == '/'
+        if is_raw(tag) && !closing && !alone {
+            i = raw_end(data, i, tag)
+            continue
+        }
         if depth > 0 {
             if tag == skip && !alone { if closing { depth -= 1 } else { depth += 1 } }
             continue

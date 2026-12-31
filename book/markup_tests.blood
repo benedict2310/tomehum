@@ -17,3 +17,12 @@ test "unclosed markup ends cleanly" {
         assert b.blocks.len() <= 1
     }
 }
+
+test "a comparison in a script opens no tag" {
+    for s in ["<script>if (a<b) { c = '<p>' }</SCRIPT><p>Text", "<head><script>a<b</script></head><p>Text", "<style>a<b</style><p>Text"] {
+        let b = Book.new(64)
+        read_markup(mut b, std.bytes.of_str(s))?
+        assert b.blocks.len() == 1
+        assert b.block_text(0)? == "Text"
+    }
+}

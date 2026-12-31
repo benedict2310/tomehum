@@ -26,3 +26,12 @@ test "a comparison in a script opens no tag" {
         assert b.block_text(0)? == "Text"
     }
 }
+
+test "a head without an end stops at the body" {
+    for s in ["<head><title>x</title><body><p>Text</p>", "<head><meta charset=utf-8><title>x</title><p>Text"] {
+        let b = Book.new(64)
+        read_markup(mut b, std.bytes.of_str(s))?
+        assert b.blocks.len() == 1
+        assert b.block_text(0)? == "Text"
+    }
+}

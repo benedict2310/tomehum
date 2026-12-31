@@ -110,6 +110,8 @@ pub fn read_markup(mut book: Book, data: [u8]) fails { std.Malformed } {
             i = raw_end(data, i, tag)
             continue
         }
+        // A page may leave out `</head>`: the first tag of the body ends it.
+        if depth > 0 && skip == "head" && breaks(tag) { depth = 0 }
         if depth > 0 {
             if tag == skip && !alone { if closing { depth -= 1 } else { depth += 1 } }
             continue

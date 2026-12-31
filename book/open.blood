@@ -1,29 +1,44 @@
 /// Chooses a reader by content first, then by file name.
 namespace bloodbook
 
-pub fn open_book(path: str, data: [u8]) -> Book needs { PdfKit, std.tasks.Tasks } fails { Unreadable } {
+/// The formats of books, in the order the library shows them.
+pub const FORMATS: [str; 6] = ["EPUB", "PDF", "MOBI", "HTML", "Text", "Markdown"]
+
+/// One of `FORMATS`, or "" for a file that is none of them.
+pub fn format_of(path: str, data: [u8]) -> str {
     let name = std.text.ascii_lower_str(path)
     let n = data.len()
-    let book = if n > 5 && data[0..5] == std.bytes.of_str("%PDF-") {
+    if n > 5 && data[0..5] == std.bytes.of_str("%PDF-") { return "PDF" }
+    if n > 4 && data[0] == 'P' && data[1] == 'K' && data[2] == 3 { return "EPUB" }
+    if n > 68 && (data[60..68] == std.bytes.of_str("BOOKMOBI") || data[60..68] == std.bytes.of_str("TEXtREAd")) { return "MOBI" }
+    for (end, format) in [
+        (".html", "HTML"), (".htm", "HTML"), (".xhtml", "HTML"), (".md", "Markdown"), (".markdown", "Markdown"), (".mdown", "Markdown"), (".txt", "Text"), (".text", "Text")
+    ] { if name.ends_with(end) { return format.clone() } }
+    ""
+}
+
+pub fn open_book(path: str, data: [u8]) -> Book needs { PdfKit, std.tasks.Tasks } fails { Unreadable } {
+    let format = format_of(path, data)
+    let book = if format == "PDF" {
         read_pdf(path)?
-    } else if n > 4 && data[0] == 'P' && data[1] == 'K' && data[2] == 3 {
+    } else if format == "EPUB" {
         read_epub(data)?
-    } else if n > 68 && (data[60..68] == std.bytes.of_str("BOOKMOBI") || data[60..68] == std.bytes.of_str("TEXtREAd")) {
+    } else if format == "MOBI" {
         read_mobi(data)?
-    } else if name.ends_with(".html") || name.ends_with(".htm") || name.ends_with(".xhtml") {
+    } else if format == "HTML" {
         let page = decode_text(data)
-        let b = Book.new(n)
+        let b = Book.new(data.len())
         read_markup(mut b, main_part(std.bytes.of_str(page))) catch {
             std.Malformed { .. } => fail Unreadable { why: "This HTML file can't be read." }
         }
         b.title = page_title(std.bytes.of_str(page))
         b
-    } else if name.ends_with(".md") || name.ends_with(".markdown") || name.ends_with(".mdown") {
+    } else if format == "Markdown" {
         let page = decode_text(data)
         read_markdown(std.bytes.of_str(page)) catch {
             std.Malformed { .. } => fail Unreadable { why: "This Markdown file can't be read." }
         }
-    } else if name.ends_with(".txt") || name.ends_with(".text") {
+    } else if format == "Text" {
         let page = decode_text(data)
         read_plain(std.bytes.of_str(page))
     } else {

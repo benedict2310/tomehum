@@ -176,6 +176,7 @@ fn App.open(mut a: App, path: str) needs { PdfKit, QueuePlayer, std.sys.Fs, std.
             file: one_line(std.path.file_name_in(std.path.host_flavor(), path) catch { std.NotFound { .. } => "book" })
             title: one_line(if book.title == "" { file_title(path) } else { book.title.clone() })
             author: one_line(book.author)
+            format: format_of(path, data)
             // About 15 letters a second is an unhurried reading pace.
             minutes: script.length() / (15 * 60)
             first: script.first
@@ -214,8 +215,11 @@ fn App.resume(mut a: App, card: Card) needs { PdfKit, QueuePlayer, std.sys.Fs, s
     }
     try {
         let path = a.library.book(card)
-        let script = clean(open_book(path, std.sys.Fs.read(path)?)?)
-        a.enter(card.clone(), script)
+        let data = std.sys.Fs.read(path)?
+        let script = clean(open_book(path, data)?)
+        let c = card.clone()
+        c.format = format_of(path, data)
+        a.enter(c, script)
     } catch {
         Unreadable { why } => a.problem = why
         std.sys.IoError { .. } => a.problem = "The library's copy of this book is missing. Remove it and add it again."
@@ -955,7 +959,7 @@ fn App.draw_library(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicke
     let floor = if bar { f.height - BAR } else { f.height }
     let shelves = if a.draw_formats(mut gpu, f, clicked)? { SHELVES_TOP + 50.0 } else { SHELVES_TOP }
     let shown: Vec<u64> = []
-    for i in 0..a.cards.len() { if a.only == "" || a.cards[i].format() == a.only { shown.push(i) } }
+    for i in 0..a.cards.len() { if a.only == "" || a.cards[i].format == a.only { shown.push(i) } }
     let all = shown.len().to_f32() * (SHELF + GAP) + 16.0
     a.down = std.num.max(0.0, std.num.min(a.down, all - (floor - shelves)))
     let left = LEFT - 14.0

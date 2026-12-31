@@ -9,6 +9,8 @@ pub struct Card {
     pub file: str = ""
     pub title: str = ""
     pub author: str = ""
+    /// One of `FORMATS`.
+    pub format: str = ""
     pub minutes: u64 = 0
     pub reader: Reader = .Fast
     /// Line where reading starts.
@@ -37,29 +39,16 @@ struct Dated {
 
 pub fn Card.made(c: Card) -> bool { c.runs > 0 && c.spoken == c.runs }
 
-/// The formats a library can be narrowed to, in the order they are shown.
-pub const FORMATS: [str; 6] = ["EPUB", "PDF", "MOBI", "HTML", "Text", "Markdown"]
-
-/// The format of the book's file, one of `FORMATS`.
-pub fn Card.format(c: Card) -> str {
-    let low = std.text.ascii_lower_str(c.file)
-    let bytes: [u8] = low
-    let at = bytes.len()
-    while at > 0 && bytes[at - 1] != '.' { at -= 1 }
-    match std.text.from_utf8_lossy(bytes[at..bytes.len()]) {
-        "epub" => "EPUB"
-        "pdf" => "PDF"
-        "html" | "htm" | "xhtml" => "HTML"
-        "txt" | "text" => "Text"
-        "md" | "markdown" | "mdown" => "Markdown"
-        _ => "MOBI"
-    }
+fn format_named(file: str) -> str {
+    let low = std.text.ascii_lower_str(file)
+    for (end, format) in [(".epub", "EPUB"), (".pdf", "PDF"), (".mobi", "MOBI"), (".prc", "MOBI"), (".azw", "MOBI"), (".azw3", "MOBI")] { if low.ends_with(end) { return format.clone() } }
+    format_of(file, [])
 }
 
 /// How many books there are of each of `FORMATS`.
 pub fn formats(cards: Vec<Card>) -> Vec<u64> {
     let out: Vec<u64> = Vec.filled(FORMATS.len(), 0)
-    for c in cards { for i in 0..FORMATS.len() { if c.format() == FORMATS[i] { out[i] += 1 } } }
+    for c in cards { for i in 0..FORMATS.len() { if c.format == FORMATS[i] { out[i] += 1 } } }
     out
 }
 
@@ -71,7 +60,7 @@ pub fn Card.write(c: Card) -> str {
     let out = ""
     for s in [
         one_line(c.file), one_line(c.title), one_line(c.author), "${c.minutes}", c.reader.id(), "${c.first}", "${c.piece}"
-        "${c.pieces}", "${c.spoken}", "${c.runs}", c.sound.clone(), one_line(c.saved), c.saved_sound.clone(), "${c.end}", "${c.lines}"
+        "${c.pieces}", "${c.spoken}", "${c.runs}", c.sound.clone(), one_line(c.saved), c.saved_sound.clone(), "${c.end}", "${c.lines}", c.format.clone()
     ] { out = "$out$s\n" }
     out
 }
@@ -85,6 +74,8 @@ pub fn Card.read(id: str, said: str) -> Option<Card> {
         id: id.clone(), file: l[0].clone(), title: l[1].clone(), author: l[2].clone(), minutes: count(l[3]), reader: Reader.of(l[4])
         first: count(l[5]), piece: count(l[6]), pieces: count(l[7]), spoken: count(l[8]), runs: count(l[9]), sound: l[10].clone(), saved: l[11].clone(), saved_sound: l[12].clone()
         end: count(l.get(13) ?? ""), lines: count(l.get(14) ?? "")
+        // Before formats were kept, the file's name has to do.
+        format: if l.len() > 16 { l[15].clone() } else { format_named(l[0]) }
     })
 }
 

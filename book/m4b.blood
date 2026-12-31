@@ -142,8 +142,8 @@ fn aac_entry(mut out: std.bytes.Bytes, rate: u64) {
     put(mut out, 0, 4)
     put(mut out, rate << 16, 4)
     let s = full_box(mut out, "esds", 0, 0)
-    // Stream descriptor, decoder settings (AAC-LC, 24 kHz, mono) and the sync layer note.
-    let head: [u8; 27] = [3, 25, 0, 2, 0, 4, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0x7D, 0, 0, 0, 0x7D, 0, 5, 2, 0x13, 0x08, 6, 1, 2]
+    // Stream descriptor, decoder settings (AAC-LC, mono, at 44.1 or 24 kHz) and the sync layer note.
+    let head: [u8; 27] = [3, 25, 0, 2, 0, 4, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0x7D, 0, 0, 0, 0x7D, 0, 5, 2, if rate == 44100 { 0x12 } else { 0x13 }, 0x08, 6, 1, 2]
     for b in head { out.push_byte(b) }
     shut(mut out, s)
     shut(mut out, e)

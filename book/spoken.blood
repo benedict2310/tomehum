@@ -1,0 +1,184 @@
+/// Rewrites a piece of English text the way a reader would say it: years, numerals after
+/// chapters and kings, and headings in capitals. The voice's runtime does ordinary numbers.
+namespace bloodbook
+
+const ONES: [str; 20] = [
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"
+    "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"
+]
+const TENS: [str; 10] = ["", "ten", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
+const RANKS: [str; 20] = [
+    "", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh"
+    "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth", "eighteenth", "nineteenth"
+]
+/// Words whose numeral is a plain number: "Chapter IV", "World War II".
+const COUNTED: [str; 14] = [
+    "chapter", "book", "part", "volume", "vol", "canto", "act", "scene", "section", "letter", "war", "stave", "epilogue", "appendix"
+]
+
+fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+fn is_upper(b: u8) -> bool { b >= 'A' && b <= 'Z' }
+fn is_word(b: u8) -> bool { is_digit(b) || is_upper(b) || (b >= 'a' && b <= 'z') || b >= 0x80 }
+
+fn below_hundred(n: u64) -> str {
+    if n < 20 { return ONES[n].clone() }
+    if n % 10 == 0 { TENS[n / 10].clone() } else { "${TENS[n / 10]}-${ONES[n % 10]}" }
+}
+
+/// "eighteen oh five" for 1805. Also a natural way to say "1500 men".
+pub fn year_words(y: u64) -> str {
+    let head = below_hundred(y / 100)
+    let rest = y % 100
+    if rest == 0 { "$head hundred" } else if rest < 10 { "$head oh ${ONES[rest]}" } else { "$head ${below_hundred(rest)}" }
+}
+
+fn decade_words(y: u64) -> str {
+    let head = below_hundred(y / 100)
+    let ten = y % 100 / 10
+    if ten == 0 { return "$head hundreds" }
+    if ten == 1 { return "$head tens" }
+    let bytes: [u8] = TENS[ten]
+    "$head ${std.text.from_utf8_lossy(bytes[0..bytes.len() - 1])}ies"
+}
+
+/// The value of a numeral from 1 to 399 written the usual way.
+pub fn roman(s: [u8]) -> Option<u64> {
+    let total: u64 = 0
+    for i in 0..s.len() {
+        let v = roman_digit(s[i])
+        if v == 0 { return .None }
+        let next = if i + 1 < s.len() { roman_digit(s[i + 1]) } else { 0 }
+        if v < next { total = total.wrapping_sub(v) } else { total = total.wrapping_add(v) }
+    }
+    if total == 0 || total > 399 { return .None }
+    // Writing it back rejects words such as "MIX", "LID" or "IIX".
+    let again = std.bytes.Bytes.new()
+    let left = total
+    let values: [u64; 9] = [100, 90, 50, 40, 10, 9, 5, 4, 1]
+    let marks: [str; 9] = ["C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"]
+    for k in 0..9 {
+        while left >= values[k] {
+            again.push_str(marks[k])
+            left -= values[k]
+        }
+    }
+    if again.view_of() == s { .Some(total) } else { .None }
+}
+
+fn roman_digit(b: u8) -> u64 {
+    match b {
+        'I' => 1
+        'V' => 5
+        'X' => 10
+        'L' => 50
+        'C' => 100
+        _ => 0
+    }
+}
+
+fn ordinal(n: u64) -> str {
+    if n < 20 { return RANKS[n].clone() }
+    if n == 20 { return "twentieth" }
+    if n < 30 { "twenty-${RANKS[n - 20]}" } else { "$n" }
+}
+
+fn counted(word: [u8]) -> bool {
+    let low = std.text.from_utf8_lossy(word).lower()
+    for w in COUNTED { if low == w { return true } }
+    false
+}
+
+/// Four digits at `at` that stand alone as a year from 1100 to 1999.
+fn year_at(s: [u8], at: u64) -> Option<u64> {
+    if at + 4 > s.len() { return .None }
+    let y: u64 = 0
+    for i in at..at + 4 {
+        if !is_digit(s[i]) { return .None }
+        y = y * 10 + (s[i] - '0').to_u64()
+    }
+    if y < 1100 || y > 1999 { return .None }
+    if at + 4 < s.len() && is_digit(s[at + 4]) { return .None }
+    if at + 5 < s.len() && (s[at + 4] == ',' || s[at + 4] == '.' || s[at + 4] == ':') && is_digit(s[at + 5]) { return .None }
+    if at + 4 < s.len() && s[at + 4] == '%' { return .None }
+    .Some(y)
+}
+
+/// Length of a hyphen or dash at `at`.
+fn dash_at(s: [u8], at: u64) -> u64 {
+    if at < s.len() && s[at] == '-' { return 1 }
+    if at + 2 < s.len() && s[at] == 0xE2 && s[at + 1] == 0x80 && s[at + 2] == 0x93 { return 3 }
+    0
+}
+
+pub fn spoken(s: [u8], heading: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    let saint: [u8] = "St"
+    let numero: [u8] = "No"
+    let before: std.Range = 0..0
+    let i: u64 = 0
+    while i < s.len() {
+        if !is_word(s[i]) {
+            out.push_byte(s[i])
+            i += 1
+            continue
+        }
+        let end = i
+        while end < s.len() && is_word(s[end]) && s[end] != 0xE2 { end += 1 }
+        if end == i {
+            // Curly quotes and dashes: their other bytes look like letters.
+            let past = std.num.min(i + 3, s.len())
+            out.push_bytes(s[i..past])
+            i = past
+            continue
+        }
+        let word = s[i..end]
+        // Money, decimals and the inside of longer numbers are left to the runtime.
+        let loose = i == 0 || (s[i - 1] != '$' && s[i - 1] != '.' && s[i - 1] != ',' && s[i - 1] != '#' && s[i - 1] != ':')
+            && !(i >= 2 && s[i - 2] == 0xC2 && s[i - 1] == 0xA3)
+        if loose && year_at(s, i) is .Some(y) {
+            if word.len() == 4 {
+                out.push_str(year_words(y))
+                let d = dash_at(s, end)
+                if d > 0 && year_at(s, end + d) is .Some(_) {
+                    out.push_str(" to ")
+                    end += d
+                }
+                before = i..i
+                i = end
+                continue
+            }
+            if word.len() == 5 && word[4] == 's' && y % 10 == 0 {
+                out.push_str(decade_words(y))
+                i = end
+                continue
+            }
+        }
+        let last = s[before.cur..before.end]
+        let near = before.end > before.cur && i - before.end <= 2 && s[i - 1] == ' '
+        let alone = heading && i == 0 && (end == s.len() || s[end] == '.')
+        if roman(word) is .Some(n) && (alone || (near && counted(last))) {
+            out.push_str("$n")
+        } else if near && word.len() > 1 && is_upper(last[0]) && last.len() > 2 && s[i - 2] != '.' && !heading && roman(word) is .Some(n) && n < 30 {
+            out.push_str("the ${ordinal(n)}")
+        } else if word == saint && end + 2 < s.len() && s[end] == '.' && s[end + 1] == ' ' && is_upper(s[end + 2]) {
+            out.push_str("Saint")
+            end += 1
+        } else if word == numero && end + 2 < s.len() && s[end] == '.' && s[end + 1] == ' ' && is_digit(s[end + 2]) {
+            out.push_str("number")
+            end += 1
+        } else if heading && shouted(word) {
+            out.push_byte(word[0])
+            for b in word[1..] { out.push_byte(b + 32) }
+        } else {
+            out.push_bytes(word)
+        }
+        before = i..end
+        i = end
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn shouted(word: [u8]) -> bool {
+    for b in word { if !is_upper(b) { return false } }
+    word.len() > 1
+}

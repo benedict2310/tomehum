@@ -11,6 +11,9 @@ pub struct Run {
     pub key: str
 }
 
+/// What the voice is given for a piece.
+pub fn words_of(script: Script, p: Piece) -> str { spoken(script.text.view_range(p.start, p.end), script.lines[p.line].role == .Chapter) }
+
 /// Groups pieces into files. A chapter always starts a new one, so moving the start
 /// only changes files up to the next chapter.
 pub fn runs_of(script: Script, pieces: Vec<Piece>, voice: str) -> Vec<Run> {
@@ -28,7 +31,7 @@ pub fn runs_of(script: Script, pieces: Vec<Piece>, voice: str) -> Vec<Run> {
         for i in first..end {
             let p = pieces[i]
             h.update([0, match p.rest { .Sentence => 1, .Paragraph => 2, .Chapter => 3 }])
-            h.update(script.text.view_range(p.start, p.end))
+            h.update(words_of(script, p))
         }
         out.push(Run { first, end, key: short_hex(h.finish()) })
         first = end
@@ -41,7 +44,7 @@ pub fn audio_path(folder: str, run: Run) -> str { "$folder/${run.key}.aac" }
 /// The encoder puts this much silence in front of every file.
 const LEAD_IN: u64 = 2112
 
-/// Second at which each piece of a finished run starts, then where the run ends.
+/// Cue files count in 24,000ths of a second whatever the voice. Second at which each piece of a finished run starts, then where the run ends.
 pub fn cues(folder: str, run: Run) -> Vec<f64> needs { std.sys.Fs } {
     let said = std.sys.Fs.read_text("$folder/${run.key}.cue") catch { _ => "" }
     let out: Vec<f64> = [0.0]
@@ -53,51 +56,90 @@ pub fn cues(folder: str, run: Run) -> Vec<f64> needs { std.sys.Fs } {
     out
 }
 
-fn speak_run(loaded: Voice, script: Script, pieces: Vec<Piece>, run: Run, folder: str) -> f64 needs { Speech, AudioFile, PdfKit, std.sys.Fs } fails { Mute, std.sys.IoError } {
+fn speak_run(reader: Reader, script: Script, pieces: Vec<Piece>, run: Run, folder: str, say: |str| -> Result<Vec<f32>, Mute>) -> f64 needs { Speech, AudioFile, PdfKit, std.sys.Fs } fails { Mute, std.sys.IoError } {
     let to = audio_path(folder, run)
     if std.sys.Fs.exists(to)? { return 0.0 }
-    let voice = loaded.share()
-    defer Voice.close(voice)
+    let rate = reader.rate().to_u64()
     let sound: Vec<f32> = []
     let lengths = std.bytes.Bytes.new()
     for i in run.first..run.end {
         let p = pieces[i]
         let before = sound.len()
-        let pcm = voice.speak(std.text.from_utf8_lossy(script.text.view_range(p.start, p.end)), 7)?
+        let pcm = match say(words_of(script, p)) {
+            .Ok(x) => x
+            .Err(e) => fail e
+        }
         for x in pcm { sound.push(x) }
-        for _ in 0..rest_samples(p.rest) { sound.push(0.0) }
-        lengths.push_str("${sound.len() - before} ")
+        for _ in 0..rest_samples(p.rest, rate) { sound.push(0.0) }
+        lengths.push_str("${(sound.len() - before) * 24000 / rate} ")
     }
-    let seconds = sound.len().to_f64() / RATE.to_f64()
+    let seconds = sound.len().to_f64() / rate.to_f64()
     let part = "$to.part"
-    write_aac(part, mut sound)?
+    write_aac(part, mut sound, reader.rate())?
     std.sys.Fs.write("$folder/${run.key}.cue", lengths.view_of().to_vec())?
     std.sys.Fs.rename(part, to)?
     seconds
 }
 
 /// Speaks the runs `folder` still lacks, in order, while process `parent` lives (0 for always).
-/// Returns the seconds of audio made.
-pub fn render(parent: u64, loaded: Voice, script: Script, pieces: Vec<Piece>, runs: Vec<Run>, folder: str) -> f64
-    needs { Speech, AudioFile, PdfKit, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Mute } {
-    let made = std.tasks.par_map_dynamic(runs, 1) { run => render_one(parent, loaded, script, pieces, run, folder) }
+/// Returns the seconds of audio made. The fast voice takes one run per core; the rich one
+/// spreads each piece over the cores itself.
+pub fn render(parent: u64, reader: Reader, voice_folder: str, script: Script, pieces: Vec<Piece>, runs: Vec<Run>, folder: str) -> f64
+    needs { Speech, Studio, AudioFile, PdfKit, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Mute } {
     let total: f64 = 0.0
-    for m in made {
-        match m {
-            .Ok(s) => total += s
-            .Err(e) => fail Mute { why: e.why.clone() }
+    match reader {
+        .Fast => {
+            let loaded = Voice.open(voice_folder, "en")?
+            defer Voice.close(loaded)
+            let made = std.tasks.par_map_dynamic(runs, 1) { run => render_one(parent, loaded, script, pieces, run, folder) }
+            for m in made {
+                match m {
+                    .Ok(s) => total += s
+                    .Err(e) => fail Mute { why: e.why.clone() }
+                }
+            }
+        }
+        .Rich => {
+            let loaded = RichVoice.open(voice_folder, 8)?
+            defer RichVoice.close(loaded)
+            for run in runs {
+                if !watched(parent) { fail closed() }
+                total += speak_run(.Rich, script, pieces, run, folder) { words => said_rich(loaded, words) } catch {
+                    std.sys.IoError { .. } => fail unsaved()
+                    _ => ?
+                }
+            }
         }
     }
     total
 }
 
+fn said_fast(mut v: Voice, words: str) -> Result<Vec<f32>, Mute> needs { Speech } {
+    let pcm = v.speak(words, 7) catch { Mute { why } => return .Err(Mute { why }) }
+    .Ok(pcm)
+}
+
+fn said_rich(v: RichVoice, words: str) -> Result<Vec<f32>, Mute> needs { Studio } {
+    let pcm = v.speak(words, 7) catch { Mute { why } => return .Err(Mute { why }) }
+    .Ok(pcm)
+}
+
+fn closed() -> Mute { Mute { why: "Bloodbook was closed." } }
+fn unsaved() -> Mute { Mute { why: "The audio can't be saved. Is the disk full?" } }
+
+fn watched(parent: u64) -> bool needs { std.sys.Process } {
+    if parent == 0 { return true }
+    std.sys.Process.kill(parent, 0) catch { _ => return false }
+    true
+}
+
 fn render_one(parent: u64, loaded: Voice, script: Script, pieces: Vec<Piece>, run: Run, folder: str) -> Result<f64, Mute> needs { Speech, AudioFile, PdfKit, std.sys.Fs, std.sys.Process } {
-    if parent != 0 {
-        std.sys.Process.kill(parent, 0) catch { _ => return .Err(Mute { why: "Bloodbook was closed." }) }
-    }
-    let s = speak_run(loaded, script, pieces, run, folder) catch {
+    if !watched(parent) { return .Err(closed()) }
+    let voice = loaded.share()
+    defer Voice.close(voice)
+    let s = speak_run(.Fast, script, pieces, run, folder) { words => said_fast(mut voice, words) } catch {
         Mute { why } => return .Err(Mute { why })
-        std.sys.IoError { .. } => return .Err(Mute { why: "The audio can't be saved. Is the disk full?" })
+        std.sys.IoError { .. } => return .Err(unsaved())
     }
     .Ok(s)
 }

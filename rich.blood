@@ -1,0 +1,94 @@
+/// The slower, richer voice: ZONOS3-Mini through the C interface of audio.cpp.
+namespace bloodbook
+
+pub shareable extern service Studio {
+    fn registry(config: Option<std.ffi.CStr>, mut out: u64) -> i32 = "audiocpp_registry_create"
+    fn close_registry(r: u64) = "audiocpp_registry_free"
+    fn load(r: u64, path: std.ffi.CStr, config: ModelConfig, options: u64, mut out: u64) -> i32 = "audiocpp_model_load"
+    fn close_model(m: u64) = "audiocpp_model_free"
+    fn session(m: u64, task: std.ffi.CStr, mode: std.ffi.CStr, on: Backend, options: u64, mut out: u64) -> i32 = "audiocpp_session_create"
+    fn close_session(s: u64) = "audiocpp_session_free"
+    fn request() -> u64 = "audiocpp_request_create"
+    fn close_request(r: u64) = "audiocpp_request_free"
+    fn text(r: u64, text: std.ffi.CStr, language: Option<std.ffi.CStr>) -> i32 = "audiocpp_request_set_text"
+    fn option(r: u64, key: std.ffi.CStr, value: std.ffi.CStr) -> i32 = "audiocpp_request_set_option"
+    fn run(s: u64, r: u64, mut out: u64) -> i32 = "audiocpp_session_run"
+    fn close_result(r: u64) = "audiocpp_result_free"
+    fn audio(r: u64, mut samples: u64, mut frames: u64, mut rate: i32, mut channels: i32) -> i32 = "audiocpp_result_audio"
+    fn last_error() -> std.ffi.CStr = "audiocpp_last_error"
+    fn take(@ptr mut to: [f32], from: u64, bytes: u64) -> u64 = "memcpy"
+}
+
+/// Matches `audiocpp_model_config`: addresses of C strings, or zero.
+@repr(C)
+pub struct ModelConfig {
+    family: u64
+    id: u64 = 0
+    weights: u64 = 0
+    spec: u64 = 0
+}
+
+/// Matches `audiocpp_backend_config`.
+@repr(C)
+pub struct Backend {
+    name: u64
+    device: i32 = 0
+    threads: i32
+}
+
+/// A loaded model. One piece at a time, on every fast core.
+pub struct RichVoice {
+    registry: u64 = 0
+    model: u64 = 0
+    session: u64 = 0
+    style: str
+}
+
+fn studio_ok(code: i32) needs { Studio } fails { Mute } {
+    if code != 0 { fail Mute { why: Studio.last_error().to_str() ?? "The voice engine failed." } }
+}
+
+/// `folder` holds the three model files and `voice.npy`.
+pub fn RichVoice.open(folder: str, threads: i32) -> RichVoice needs { Studio } fails { Mute } {
+    provide { std.mem.Arena } {
+        let v = RichVoice { style: "$folder/voice.npy" }
+        errdefer RichVoice.close(v)
+        studio_ok(Studio.registry(.None, mut v.registry))?
+        studio_ok(Studio.load(v.registry, c_text("$folder/backbone-ptq.gguf")?, ModelConfig { family: c"zonos3".as_ptr() }, 0, mut v.model))?
+        studio_ok(Studio.session(v.model, c"tts", c"offline", Backend { name: c"cpu".as_ptr(), threads }, 0, mut v.session))?
+        v
+    }
+}
+
+pub fn RichVoice.close(v: RichVoice) needs { Studio } {
+    if v.session != 0 { Studio.close_session(v.session) }
+    if v.model != 0 { Studio.close_model(v.model) }
+    if v.registry != 0 { Studio.close_registry(v.registry) }
+}
+
+/// Speaks `text` as mono samples at 44,100 Hz. The same seed gives the same reading.
+pub fn RichVoice.speak(v: RichVoice, text: str, seed: u64) -> Vec<f32> needs { Studio } fails { Mute } {
+    provide { std.mem.Arena } {
+        let ask = Studio.request()
+        defer Studio.close_request(ask)
+        studio_ok(Studio.text(ask, c_text(text)?, .None))?
+        studio_ok(Studio.option(ask, c"seed", c_text("$seed")?))?
+        // The numbers were written out by `spoken` and this engine's own rules.
+        studio_ok(Studio.option(ask, c"language", c"en_us"))?
+        studio_ok(Studio.option(ask, c"speaker_embedding_file", c_text(v.style)?))?
+        // One piece stays one breath: it must not be cut again.
+        studio_ok(Studio.option(ask, c"text_chunk_size", c"600"))?
+        let made: u64 = 0
+        studio_ok(Studio.run(v.session, ask, mut made))?
+        defer Studio.close_result(made)
+        let at: u64 = 0
+        let frames: u64 = 0
+        let rate: i32 = 0
+        let channels: i32 = 0
+        studio_ok(Studio.audio(made, mut at, mut frames, mut rate, mut channels))?
+        if rate != Reader.Rich.rate() || channels != 1 { fail Mute { why: "The voice engine made an unknown kind of audio." } }
+        let out: Vec<f32> = Vec.filled(frames, 0.0)
+        if frames > 0 { let _ = Studio.take(mut out, at, frames * 4) }
+        out
+    }
+}

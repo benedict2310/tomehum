@@ -152,7 +152,7 @@ fn App.stop(mut a: App, what: Errand) needs { std.sys.Process } {
 /// Starts reading at a piece, with the rest spoken behind it.
 fn App.begin(mut a: App, piece: u64) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
     a.pieces = cut(a.shelf.script)
-    a.runs = runs_of(a.shelf.script, a.pieces, VOICE)
+    a.runs = runs_of(a.shelf.script, a.pieces, a.library.reader.id())
     a.ready = Vec.filled(a.runs.len(), false)
     a.spoken = 0
     a.begun = true
@@ -222,6 +222,20 @@ fn App.fetch(mut a: App) needs { std.sys.Process } {
     a.note = ""
     a.helpers.push(child)
     a.errands.push(.Voice)
+}
+
+/// Goes on at the same place with the other voice.
+fn App.change_voice(mut a: App) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
+    let was = a.begun
+    let piece = a.piece
+    let playing = a.player.playing
+    a.leave()
+    a.library.choose(a.library.reader.other())
+    a.has_voice = a.library.has_voice()
+    if was && a.has_voice {
+        a.begin(piece)
+        a.player.set_playing(playing)
+    }
 }
 
 fn App.export(mut a: App) needs { std.sys.Env, std.sys.Process } {
@@ -347,12 +361,16 @@ fn App.draw(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
     needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, QueuePlayer, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bloodkit.Broken } {
     a.quads.clear()
     if a.loaded {
-        let _ = gpu.write(mut a.quads, shorten(a.shelf.title, 60), 26.0, true, LEFT, 78.0, INK)?
+        let _ = gpu.write(mut a.quads, shorten(a.shelf.title, ((f.width - 2.0 * LEFT - 180.0) / 14.0).to_u64()), 26.0, true, LEFT, 78.0, INK)?
         let hours = a.shelf.minutes / 60
         let length = if hours > 0 { "about $hours h ${a.shelf.minutes % 60} min" } else { "about ${a.shelf.minutes} min" }
         let by = if a.shelf.author == "" { length } else { "${a.shelf.author}  \u{b7}  $length" }
         let _ = gpu.write(mut a.quads, by, 13.0, false, LEFT, 102.0, QUIET)?
         let _ = gpu.write(mut a.quads, if a.begun { "Click a line to jump there." } else { "Reading starts at the marked line. Click another line to start there." }, 12.0, false, LEFT, 134.0, QUIET)?
+        if !a.busy(.Voice) {
+            let name = match a.library.reader { .Fast => "Voice: Fast", .Rich => "Voice: Rich, slower" }
+            if button(mut gpu, mut a.quads, f, clicked, name, f.width - LEFT + 14.0 - 170.0, 56.0, 170.0, false)? { a.change_voice() }
+        }
         let y = LIST_TOP - a.slide
         let i = a.top
         let marked = a.line()
@@ -396,9 +414,8 @@ fn App.draw(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
 }
 
 /// A button `w` wide. True when it was clicked.
-fn button(mut gpu: bloodkit.Gpu, mut out: Vec<bloodkit.Quad>, f: bloodkit.Frame, clicked: bool, label: str, x: f32, w: f32, strong: bool) -> bool
+fn button(mut gpu: bloodkit.Gpu, mut out: Vec<bloodkit.Quad>, f: bloodkit.Frame, clicked: bool, label: str, x: f32, y: f32, w: f32, strong: bool) -> bool
     needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText } fails { bloodkit.Broken } {
-    let y = f.height - BAR + 28.0
     let hot = f.cursor_x >= x && f.cursor_x < x + w && f.cursor_y >= y && f.cursor_y < y + 36.0
     let fill = if strong { bloodkit.Ink { a: if hot { 1.0 } else { 0.85 }, ..EMBER } } else { bloodkit.Ink { a: if hot { 0.22 } else { 0.10 }, ..INK } }
     out.push(solid(x, y, w, 36.0, 18.0, fill))
@@ -411,6 +428,7 @@ fn App.draw_bar(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: b
     needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, QueuePlayer, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bloodkit.Broken } {
     let top = f.height - BAR
     a.quads.push(solid(0.0, top, f.width, 1.0, 0.0, FAINT))
+    let row = top + 28.0
     let wide = f.width - 2.0 * LEFT
     let left = LEFT - 14.0
     let said = left + 176.0
@@ -422,34 +440,34 @@ fn App.draw_bar(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: b
         return
     }
     if !a.has_voice {
-        if button(mut gpu, mut a.quads, f, clicked, "Download the voice", left, 170.0, true)? { a.fetch() }
-        let _ = gpu.write(mut a.quads, if a.note == "" { "65 MB, once. After that everything works offline." } else { a.note }, 13.0, false, left + 188.0, top + 51.0, QUIET)?
+        if button(mut gpu, mut a.quads, f, clicked, "Download the voice", left, row, 170.0, true)? { a.fetch() }
+        let _ = gpu.write(mut a.quads, if a.note == "" { "${a.library.reader.megabytes()} MB, once. After that everything works offline." } else { a.note }, 13.0, false, left + 188.0, top + 51.0, QUIET)?
         return
     }
     if !a.begun {
-        if button(mut gpu, mut a.quads, f, clicked, "Start listening", left, 150.0, true)? {
+        if button(mut gpu, mut a.quads, f, clicked, "Start listening", left, row, 150.0, true)? {
             a.begin(0)
             a.player.set_playing(true)
         }
         return
     }
-    if button(mut gpu, mut a.quads, f, clicked, if a.player.playing { "Pause" } else { "Play" }, left, 84.0, true)? {
+    if button(mut gpu, mut a.quads, f, clicked, if a.player.playing { "Pause" } else { "Play" }, left, row, 84.0, true)? {
         a.note = ""
         a.player.set_playing(!a.player.playing)
     }
-    if button(mut gpu, mut a.quads, f, clicked, "\u{2212}15 s", left + 92.0, 70.0, false)? { a.skip(-15.0) }
+    if button(mut gpu, mut a.quads, f, clicked, "\u{2212}15 s", left + 92.0, row, 70.0, false)? { a.skip(-15.0) }
     let right = f.width - left
-    if button(mut gpu, mut a.quads, f, clicked, "Change start", right - 118.0, 118.0, false)? {
+    if button(mut gpu, mut a.quads, f, clicked, "Change start", right - 118.0, row, 118.0, false)? {
         a.leave()
         return
     }
     let percent = std.text.fmt_f64_fixed(a.piece.to_f64() * 100.0 / std.num.max(a.pieces.len(), 1).to_f64(), 1)
     let made = a.spoken == a.runs.len()
     if made {
-        if button(mut gpu, mut a.quads, f, clicked && !a.busy(.Export), "Save M4B", right - 222.0, 96.0, false)? { a.export() }
+        if button(mut gpu, mut a.quads, f, clicked && !a.busy(.Export), "Save M4B", right - 222.0, row, 96.0, false)? { a.export() }
     }
     let speed = "${std.text.fmt_f64_fixed(a.player.rate.to_f64(), 2)}\u{d7}"
-    if button(mut gpu, mut a.quads, f, clicked, speed, right - (if made { 298.0 } else { 194.0 }), 68.0, false)? {
+    if button(mut gpu, mut a.quads, f, clicked, speed, right - (if made { 298.0 } else { 194.0 }), row, 68.0, false)? {
         a.speed = (a.speed + 1) % 6
         a.player.set_rate(SPEEDS[a.speed])
     }

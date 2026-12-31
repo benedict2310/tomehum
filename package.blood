@@ -39,7 +39,7 @@ Package {
             "PDFDocument", "fileURLWithPath:", "initWithURL:", "isLocked", "pageCount", "pageAtIndex:", "string",
             "characterBoundsAtIndex:", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",
             // Voice
-            "ptts_*", "bb_take_audio", "memset",
+            "ptts_*", "audiocpp_*", "bb_take_audio", "memset",
             // Audio files
             "ExtAudioFileCreateWithURL", "ExtAudioFileSetProperty", "ExtAudioFileWrite", "ExtAudioFileDispose",
             // Playback
@@ -63,6 +63,6 @@ Package {
             "replaceRegion:mipmapLevel:withBytes:bytesPerRow:", "getBytes:bytesPerRow:fromRegion:mipmapLevel:", "waitUntilCompleted", "status",
             "GPUStartTime", "GPUEndTime",
         ]
-        macos: Link { frameworks: ["Cocoa", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "PDFKit", "Accelerate", "CoreML", "IOSurface", "CoreVideo", "Foundation", "AudioToolbox", "AVFoundation"], libs: ["ptts_ffi", "c++", "iconv"], lib_dirs: ["vendor/lib"] }
+        macos: Link { frameworks: ["Cocoa", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "PDFKit", "Accelerate", "CoreML", "IOSurface", "CoreVideo", "Foundation", "AudioToolbox", "AVFoundation"], libs: ["ptts_ffi", "audiocpp", "c++", "iconv"], lib_dirs: ["vendor/lib"] }
     }
 }

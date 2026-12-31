@@ -1,14 +1,32 @@
 #!/bin/sh
-# Builds the voice engine, Gradium's Phonon runtime, into vendor/lib. Needs Rust.
+# Builds both voice engines into vendor/lib for this Mac's processor. Needs Rust and CMake.
 set -eu
 cd "$(dirname "$0")/.."
-commit=c2d75f7
-src=vendor/xn-ptts
+export MACOSX_DEPLOYMENT_TARGET=15.0
+root=$PWD
 mkdir -p vendor/lib
-if [ ! -d "$src" ]; then
-    git clone -q https://github.com/gradium-ai/xn-ptts "$src"
-    git -C "$src" checkout -q "$commit"
-    git -C "$src" apply "$PWD/engine/ptts-cpu.patch"
+
+# fetch FOLDER URL COMMIT
+fetch() {
+    [ -d "$1" ] && return
+    git clone -q "$2" "$1"
+    git -C "$1" checkout -q "$3"
+}
+
+# The fast voice: Gradium's Phonon runtime.
+fast=vendor/xn-ptts
+if [ ! -d "$fast" ]; then
+    fetch "$fast" https://github.com/gradium-ai/xn-ptts c2d75f7
+    git -C "$fast" apply "$root/engine/ptts-cpu.patch"
 fi
-(cd "$src" && cargo build --release --locked -p ptts-ffi --features cpu-engine,accelerate,kai)
-cp "$src/target/release/libptts_ffi.a" vendor/lib/
+(cd "$fast" && cargo build --release --locked -p ptts-ffi --features cpu-engine,accelerate,kai)
+cp "$fast/target/release/libptts_ffi.a" vendor/lib/
+
+# The rich voice: ZONOS3-Mini in audio.cpp.
+rich=vendor/audio.cpp
+fetch "$rich" https://github.com/0xShug0/audio.cpp 6c13bcf
+cmake -S "$rich" -B "$rich/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+    -DAUDIOCPP_BUILD_C_API=ON -DAUDIOCPP_BUILD_C_API_STATIC=ON -DAUDIOCPP_MODEL_SET=custom -DAUDIOCPP_MODELS=zonos3 -DAUDIOCPP_DEPLOYMENT_BUILD=ON \
+    -DBUILD_SHARED_LIBS=OFF -DENGINE_ENABLE_OPENMP=OFF -DGGML_OPENMP=OFF -DENGINE_ENABLE_METAL=OFF
+cmake --build "$rich/build" --target audiocpp_static -j 6
+find "$rich/build" -name '*.a' -exec libtool -static -o vendor/lib/libaudiocpp.a {} +

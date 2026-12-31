@@ -99,19 +99,24 @@ async function add(file) {
   if (known) return known;
   let print;
   let pdf;
-  let letters = 0;
-  if (format === 'PDF') {
-    pdf = await openPdf(data);
-    const { printed } = await import('./print.js');
-    ({ rows: print, first: letters } = await printed(pdf, (i, n) => say(`Reading ${file.name}: page ${i + 1} of ${n}`)));
+  let card;
+  let cover;
+  try {
+    let letters = 0;
+    if (format === 'PDF') {
+      pdf = await openPdf(data);
+      const { printed } = await import('./print.js');
+      ({ rows: print, first: letters } = await printed(pdf, (i, n) => say(`Reading ${file.name}: page ${i + 1} of ${n}`)));
+    }
+    const script = await core.read(file.name, data, print, undefined, undefined, '');
+    card = {
+      id, name: file.name, format, title: script.title, author: script.author, minutes: script.minutes, first: script.first, end: script.end,
+      lines: script.lines.length, piece: 0, pieces: 0, made: 0, runs: 0, sounds: [], touched: Date.now(),
+    };
+    cover = await (pdf ? coverOfPdf(pdf, letters) : coverOf(file.name, data)).catch(() => null);
+  } finally {
+    pdf?.loadingTask.destroy();
   }
-  const script = await core.read(file.name, data, print, undefined, undefined, '');
-  const card = {
-    id, name: file.name, format, title: script.title, author: script.author, minutes: script.minutes, first: script.first, end: script.end,
-    lines: script.lines.length, piece: 0, pieces: 0, made: 0, runs: 0, sounds: [], touched: Date.now(),
-  };
-  const cover = await (pdf ? coverOfPdf(pdf, letters) : coverOf(file.name, data)).catch(() => null);
-  pdf?.loadingTask.destroy();
   await store.add(card, { data: new Blob([data]), print });
   if (cover) await store.put('covers', id, cover);
   store.keepForGood();

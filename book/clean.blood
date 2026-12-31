@@ -296,13 +296,30 @@ fn drop_contents(mut s: Script, book: Book, run: u64, ends: bool) {
     for line in kept { s.lines.push(line) }
 }
 
-/// Whether another block has the same text as block `i`.
+/// Whether `a` and `b` match but for capitals, spaces and ASCII punctuation.
+fn same_letters(a: [u8], b: [u8]) -> bool {
+    let i: u64 = 0
+    let k: u64 = 0
+    while true {
+        while i < a.len() && a[i] < 128 && !std.text.is_ascii_alnum(a[i]) { i += 1 }
+        while k < b.len() && b[k] < 128 && !std.text.is_ascii_alnum(b[k]) { k += 1 }
+        if i == a.len() || k == b.len() { break }
+        let x = if a[i] >= 'A' && a[i] <= 'Z' { a[i] + 32 } else { a[i] }
+        let y = if b[k] >= 'A' && b[k] <= 'Z' { b[k] + 32 } else { b[k] }
+        if x != y { return false }
+        i += 1
+        k += 1
+    }
+    i == a.len() && k == b.len()
+}
+
+/// Whether another block has the same words as block `i`.
 fn comes_back(book: Book, i: u64) -> bool {
     let all = book.text.view_of()
     let b = book.blocks[i]
     for k in 0..book.blocks.len() {
         let c = book.blocks[k]
-        if k != i && c.end - c.start == b.end - b.start && all[c.start..c.end] == all[b.start..b.end] { return true }
+        if k != i && same_letters(all[c.start..c.end], all[b.start..b.end]) { return true }
     }
     false
 }

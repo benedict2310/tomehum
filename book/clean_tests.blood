@@ -71,4 +71,6 @@ test "a contents list goes even when its titles end like sentences" {
     }
     assert from_lines("$body$list").lines.len() == 18
     assert from_lines("$list$body").lines.len() == 18
+    let loud = std.text.replace(std.text.replace(body, "Title", "TITLE"), ".\n\n$PROSE", "\n\n$PROSE")
+    assert from_lines("$loud$list").lines.len() == 18
 }

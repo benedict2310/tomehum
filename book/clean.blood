@@ -32,6 +32,8 @@ const SHORT: u64 = 80
 const EARLY: u64 = 20000
 /// Longer than almost any line of a contents list.
 const TOLD: u64 = 120
+/// Several whole sentences this long are prose too, as in dialogue.
+const SPOKEN: u64 = 45
 /// This many headings with only short lines between them are a table of contents.
 const CONTENTS_RUN: u64 = 5
 
@@ -413,7 +415,7 @@ fn find_start(s: Script, title: str) -> u64 {
                 if late is .None { late = .Some(i) }
                 continue
             }
-            if opens_book(low) && has_long_line(s, i) { return with_heading_above(s, i, title) }
+            if opens_book(low) && reads_as_prose(s, i) { return with_heading_above(s, i, title) }
             if opens_book(low) {
                 if listing is .None { listing = .Some(i) }
                 continue
@@ -457,11 +459,15 @@ fn after_contents(s: Script) -> u64 {
     out
 }
 
-fn has_long_line(s: Script, at: u64) -> bool {
+fn reads_as_prose(s: Script, at: u64) -> bool {
+    let told: u64 = 0
     for i in at + 1..std.num.min(at + 12, s.lines.len()) {
-        if s.lines[i].role == .Prose && s.lines[i].end - s.lines[i].start >= TOLD { return true }
+        let line = s.lines[i]
+        if line.role == .Chapter { continue }
+        if line.end - line.start >= TOLD { return true }
+        if line.end - line.start >= SPOKEN && ends_sentence(s.text.view_range(line.start, line.end)) { told += 1 }
     }
-    false
+    told >= 3
 }
 
 /// Verse and plays have no long lines to tell a chapter from its contents entry.

@@ -118,3 +118,9 @@ test "a year in the title is not the chapter's number" {
     assert !opens_book("chapter six: 1914")
     assert !opens_book("chapter two: one day")
 }
+
+test "a prologue in short paragraphs is the start" {
+    let talk = "He looked at the door for a while and said nothing.\n\n\"You knew him, then,\" she said, and put down the lamp.\n\n"
+    let s = from_lines("Prologue\n\n$talk$talk${talk}Chapter 1\n\n$PROSE")
+    assert s.line_text(s.first) == "Prologue"
+}

@@ -2,10 +2,11 @@
 /// Each helper is this same program, so stopping one never disturbs the window.
 namespace bloodbook
 
-/// A file of a voice: its name on disk and where it comes from.
+/// A file of a voice: its name on disk, where it comes from and its size.
 struct Source {
     name: str
     from: str
+    bytes: u64
 }
 
 const FAST_FROM: str = "https://huggingface.co/gradium/phonon-31m-en/resolve/92741c5b07d085ff840e26fea8ce43110b87852f"
@@ -14,22 +15,26 @@ const RICH_FROM: str = "https://huggingface.co/Zyphra/ZONOS3-Mini/resolve/884397
 fn sources(r: Reader) -> Vec<Source> {
     match r {
         .Fast => [
-            Source { name: "config.json", from: "$FAST_FROM/config.json" }
-            Source { name: "tokenizer.json", from: "$FAST_FROM/tokenizer.json" }
-            Source { name: "default-voice.safetensors", from: "$FAST_FROM/default-voice.safetensors" }
-            Source { name: "model.q8.gguf", from: "$FAST_FROM/model.q8.gguf" }
+            Source { name: "config.json", from: "$FAST_FROM/config.json", bytes: 4634 }
+            Source { name: "tokenizer.json", from: "$FAST_FROM/tokenizer.json", bytes: 277967 }
+            Source { name: "default-voice.safetensors", from: "$FAST_FROM/default-voice.safetensors", bytes: 256136 }
+            Source { name: "model.q8.gguf", from: "$FAST_FROM/model.q8.gguf", bytes: 64512352 }
         ]
         .Rich => [
-            Source { name: "voice.npy", from: "$RICH_FROM/voices/English/Rupert_en-British_M_1.embedding.npy" }
-            Source { name: "spk-encoder.gguf", from: "$RICH_FROM/spk-encoder.gguf" }
-            Source { name: "zac-keep2.gguf", from: "$RICH_FROM/zac-keep2.gguf" }
-            Source { name: "backbone-ptq.gguf", from: "$RICH_FROM/backbone-ptq.gguf" }
+            Source { name: "voice.npy", from: "$RICH_FROM/voices/English/Rupert_en-British_M_1.embedding.npy", bytes: 896 }
+            Source { name: "spk-encoder.gguf", from: "$RICH_FROM/spk-encoder.gguf", bytes: 45385728 }
+            Source { name: "zac-keep2.gguf", from: "$RICH_FROM/zac-keep2.gguf", bytes: 452325440 }
+            Source { name: "backbone-ptq.gguf", from: "$RICH_FROM/backbone-ptq.gguf", bytes: 663150624 }
         ]
     }
 }
 
-/// Size of a voice's download in megabytes.
-pub fn Reader.megabytes(r: Reader) -> u64 { match r { .Fast => 65, .Rich => 1160 } }
+/// Size of a voice's download in bytes.
+pub fn Reader.bytes(r: Reader) -> u64 {
+    let out: u64 = 0
+    for f in sources(r) { out += f.bytes }
+    out
+}
 
 pub struct Library {
     pub root: str
@@ -77,27 +82,42 @@ pub fn Library.export(l: Library, book: str, first: u64, to: str) -> std.sys.IoC
     l.start(std.sys.Process.self_path()?, ["--export", book.clone(), "$first", to.clone(), l.reader.id()])?
 }
 
-pub fn Library.fetch_voice(l: Library) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
-    let args: Vec<str> = ["-fsSL", "--fail-early", "--retry", "3", "--create-dirs"]
-    for f in sources(l.reader) {
+/// The download so far, which a stopped one goes on from.
+fn Library.part(l: Library, r: Reader) -> str { "${l.root}/voices/${r.id()}.part" }
+
+/// How many bytes of `f` have arrived. A file that is too long is no use, so it goes.
+fn Library.arrived(l: Library, r: Reader, f: Source) -> u64 needs { std.sys.Fs } {
+    let path = "${l.part(r)}/${f.name}"
+    let s = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return 0 }
+    if s.len <= f.bytes { return s.len }
+    let _ = try std.sys.Fs.remove(path)
+    0
+}
+
+/// Downloads what voice `r` still lacks. It gives up when nothing arrives for 20 seconds.
+pub fn Library.fetch_voice(l: Library, r: Reader) -> std.sys.IoChild needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    // After a crash the last download may still run, and two would spoil the file.
+    let args: Vec<str> = [
+        "-c", "/usr/bin/pkill -f \"$$1\"; shift; exec /usr/bin/curl \"$$@\"", "sh", l.part(r)
+        "-fsSL", "--fail-early", "--create-dirs", "--connect-timeout", "15", "--speed-time", "20", "--speed-limit", "100", "-C", "-"
+    ]
+    for f in sources(r) {
+        if l.arrived(r, f) == f.bytes { continue }
         args.push("-o")
-        args.push("${l.voice()}.part/${f.name}")
+        args.push("${l.part(r)}/${f.name}")
         args.push(f.from.clone())
     }
-    l.start("/usr/bin/curl", args)?
+    l.start("/bin/sh", args)?
 }
 
-/// How much of the voice has arrived, from 0 to 1.
-pub fn Library.fetched(l: Library) -> f32 needs { std.sys.Fs } {
+/// Bytes of voice `r` that have arrived.
+pub fn Library.fetched(l: Library, r: Reader) -> u64 needs { std.sys.Fs } {
     let got: u64 = 0
-    for f in sources(l.reader) {
-        let s = std.sys.Fs.stat("${l.voice()}.part/${f.name}") catch { std.sys.IoError { .. } => continue }
-        got += s.len
-    }
-    std.num.min(got.to_f32() / (l.reader.megabytes() * 1000000).to_f32(), 1.0)
+    for f in sources(r) { got += l.arrived(r, f) }
+    got
 }
 
-pub fn Library.keep_voice(l: Library) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.rename("${l.voice()}.part", l.voice())? }
+pub fn Library.keep_voice(l: Library, r: Reader) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.rename(l.part(r), "${l.root}/voices/${r.id()}")? }
 
 /// The last thing a helper complained about.
 pub fn Library.complaint(l: Library) -> str needs { std.sys.Fs } {

@@ -55,6 +55,8 @@ pub fn Reader.recipe(r: Reader) -> str {
 }
 
 pub fn Reader.rate(r: Reader) -> i32 { match r { .Fast => RATE, .Rich => 44100 } }
+pub fn Reader.name(r: Reader) -> str { match r { .Fast => "fast", .Rich => "rich" } }
+
 pub fn Reader.of(id: str) -> Reader { if id == Reader.Rich.id() { .Rich } else { .Fast } }
 pub fn Reader.other(r: Reader) -> Reader { match r { .Fast => .Rich, .Rich => .Fast } }
 

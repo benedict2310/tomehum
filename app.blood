@@ -55,6 +55,12 @@ struct App {
     /// Reading has begun, so the start is fixed and lines are places to jump to.
     begun: bool = false
     has_voice: bool = false
+    /// The voice being downloaded, also while it waits for a connection.
+    fetching: Option<Reader> = .None
+    /// When and with how many bytes the download last started, and when to try again.
+    since: f32 = 0.0
+    had: u64 = 0
+    again: f32 = 0.0
     /// Piece to go on from once the chosen voice is downloaded.
     waiting: Option<u64> = .None
     pieces: Vec<Piece> = []
@@ -218,16 +224,52 @@ fn App.speak(mut a: App, from: u64) needs { std.sys.Process } {
     a.errands.push(.Speak)
 }
 
-fn App.fetch(mut a: App) needs { std.sys.Process } {
-    let child = a.library.fetch_voice() catch {
+fn App.fetch(mut a: App) needs { std.sys.Fs, std.sys.Process } {
+    a.stop(.Voice)
+    a.fetching = .Some(a.library.reader)
+    a.note = ""
+    a.start_fetch()
+}
+
+fn App.start_fetch(mut a: App) needs { std.sys.Fs, std.sys.Process } {
+    let .Some(r) = a.fetching else { return }
+    a.since = a.clock
+    a.had = a.library.fetched(r)
+    let child = a.library.fetch_voice(r) catch {
         std.sys.IoError { .. } => {
+            a.fetching = .None
             a.note = "The download could not be started."
             return
         }
     }
-    a.note = ""
     a.helpers.push(child)
     a.errands.push(.Voice)
+}
+
+/// Keeps a finished voice. After a lost connection the download goes on by itself.
+fn App.end_fetch(mut a: App, code: u8) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
+    let .Some(r) = a.fetching else { return }
+    let got = a.library.fetched(r)
+    if got < r.bytes() {
+        match code {
+            22 => a.note = "The voice is not available right now. Try again later."
+            23 => a.note = "The disk is full. Free some space, then resume."
+            _ => {
+                a.again = a.clock + (if got > a.had { 1.0 } else { 8.0 })
+                return
+            }
+        }
+        a.fetching = .None
+        return
+    }
+    a.fetching = .None
+    a.library.keep_voice(r) catch { std.sys.IoError { .. } => a.note = "The voice could not be saved." }
+    if r != a.library.reader {
+        a.note = "The ${r.name()} voice is ready."
+        return
+    }
+    a.has_voice = a.library.has_voice()
+    if a.has_voice && a.waiting is .Some(piece) { a.begin(piece) }
 }
 
 /// Goes on at the same place with the other voice.
@@ -280,14 +322,10 @@ fn App.tick(mut a: App) needs { QueuePlayer, PdfKit, std.sys.Fs, std.sys.Process
         match what {
             .Speak => if !fine { a.note = a.library.complaint() }
             .Export => a.note = if fine { "Saved to Downloads." } else { a.library.complaint() }
-            .Voice => {
-                if fine { a.library.keep_voice() catch { std.sys.IoError { .. } => a.note = "The voice could not be saved." } }
-                a.has_voice = a.library.has_voice()
-                if a.has_voice && a.waiting is .Some(piece) { a.begin(piece) }
-                if !a.has_voice { a.note = "The voice could not be downloaded. Check the internet connection." }
-            }
+            .Voice => a.end_fetch(match exit { .Code { code } => code, _ => 0 })
         }
     }
+    if a.fetching is .Some(_) && !a.busy(.Voice) && a.clock >= a.again { a.start_fetch() }
     if !a.begun { return }
     for _ in 0..24 { a.look() }
     if !a.player.tick(a.runs, a.library.audio()) { a.note = "No sound. Check the output device." }
@@ -380,8 +418,11 @@ fn App.draw(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
         let by = if a.shelf.author == "" { length } else { "${a.shelf.author}  \u{b7}  $length" }
         let _ = gpu.write(mut a.quads, by, 13.0, false, LEFT, 102.0, QUIET)?
         let _ = gpu.write(mut a.quads, if a.begun { "Click a line to jump there." } else { "Reading starts at the marked line. Click another line to start there." }, 12.0, false, LEFT, 134.0, QUIET)?
-        if !a.busy(.Voice) {
+        {
             let name = match a.library.reader { .Fast => "Voice: Fast", .Rich => "Voice: Rich, slower" }
+            if a.fetching is .Some(r) && r != a.library.reader {
+                let _ = gpu.write(mut a.quads, "${if r == .Fast { "Fast" } else { "Rich" }} voice: ${a.library.fetched(r) * 100 / r.bytes()}% downloaded", 12.0, false, f.width - LEFT + 14.0 - 156.0, 108.0, QUIET)?
+            }
             if button(mut gpu, mut a.quads, f, clicked, name, f.width - LEFT + 14.0 - 170.0, 56.0, 170.0, false)? { a.change_voice() }
         }
         let y = LIST_TOP - a.slide
@@ -427,6 +468,8 @@ fn App.draw(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
     centre(mut gpu, mut a.quads, if f.pull > 0.0 { "Let go to open" } else { "Drop a book here" }, 24.0, true, f.width, y + 94.0, INK)?
     centre(mut gpu, mut a.quads, "EPUB, MOBI, PDF, HTML or text", 13.0, false, f.width, y + 124.0, QUIET)?
     if a.problem != "" { centre(mut gpu, mut a.quads, a.problem, 13.0, false, f.width, y + h + 36.0, EMBER)? }
+    if a.has_voice { return }
+    a.draw_voice(mut gpu, f, clicked, (f.width - 540.0) * 0.5, y + h + 64.0, 540.0)?
 }
 
 /// A button `w` wide. True when it was clicked.
@@ -440,6 +483,44 @@ fn button(mut gpu: bloodkit.Gpu, mut out: Vec<bloodkit.Quad>, f: bloodkit.Frame,
     hot && clicked
 }
 
+/// The download of the chosen voice, from its offer to its progress, in a strip `w` wide.
+fn App.draw_voice(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool, x: f32, y: f32, w: f32)
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, std.sys.Fs, std.sys.Process } fails { bloodkit.Broken } {
+    let r = a.library.reader
+    let got = a.library.fetched(r)
+    let all = r.bytes()
+    let so_far = "${got / 1000000} of ${all / 1000000} MB"
+    if !(a.fetching is .Some(now) && now == r) {
+        if button(mut gpu, mut a.quads, f, clicked, if got > 0 { "Resume download" } else { "Download the voice" }, x, y, 170.0, true)? { a.fetch() }
+        let said = if a.note != "" { a.note.clone() } else if got > 0 { "$so_far is already here." } else { "${all / 1000000} MB, once. After that everything works offline." }
+        let _ = gpu.write(mut a.quads, said, 13.0, false, x + 188.0, y + 23.0, QUIET)?
+        return
+    }
+    let part = got.to_f32() / all.to_f32()
+    let long = w - 110.0
+    a.quads.push(solid(x + 14.0, y + 24.0, long, 4.0, 2.0, FAINT))
+    a.quads.push(solid(x + 14.0, y + 24.0, long * part, 4.0, 2.0, EMBER))
+    let time = a.clock - a.since
+    let left = if !a.busy(.Voice) {
+        "No connection. It goes on by itself."
+    } else if time > 3.0 && got > a.had {
+        time_left((all - got).to_f32() * time / (got - a.had).to_f32())
+    } else {
+        ""
+    }
+    let _ = gpu.write(mut a.quads, "Downloading the voice: $so_far${if left == "" { "" } else { "  \u{b7}  " }}$left", 13.0, false, x + 14.0, y + 10.0, QUIET)?
+    if button(mut gpu, mut a.quads, f, clicked, "Pause", x + w - 84.0, y, 84.0, false)? {
+        a.stop(.Voice)
+        a.fetching = .None
+    }
+}
+
+fn time_left(seconds: f32) -> str {
+    if seconds < 60.0 { return "less than a minute left" }
+    let m = ((seconds + 59.0) / 60.0).to_u64()
+    if m < 60 { "about $m min left" } else { "about ${m / 60} h ${m % 60} min left" }
+}
+
 fn App.draw_bar(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
     needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, QueuePlayer, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bloodkit.Broken } {
     let top = f.height - BAR
@@ -448,16 +529,8 @@ fn App.draw_bar(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: b
     let wide = f.width - 2.0 * LEFT
     let left = LEFT - 14.0
     let said = left + 176.0
-    if a.busy(.Voice) {
-        let part = a.library.fetched()
-        a.quads.push(solid(LEFT, top + 52.0, wide, 4.0, 2.0, FAINT))
-        a.quads.push(solid(LEFT, top + 52.0, wide * part, 4.0, 2.0, EMBER))
-        let _ = gpu.write(mut a.quads, "Downloading the voice: ${(part * 100.0).to_u64()}%", 13.0, false, LEFT, top + 38.0, QUIET)?
-        return
-    }
     if !a.has_voice {
-        if button(mut gpu, mut a.quads, f, clicked, "Download the voice", left, row, 170.0, true)? { a.fetch() }
-        let _ = gpu.write(mut a.quads, if a.note == "" { "${a.library.reader.megabytes()} MB, once. After that everything works offline." } else { a.note }, 13.0, false, left + 188.0, top + 51.0, QUIET)?
+        a.draw_voice(mut gpu, f, clicked, left, row, wide + 28.0)?
         return
     }
     if !a.begun {

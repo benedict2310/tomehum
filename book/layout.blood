@@ -182,6 +182,39 @@ fn ends_sentence(s: [u8]) -> bool {
     n > 0 && (s[n - 1] == '.' || s[n - 1] == '!' || s[n - 1] == '?' || s[n - 1] == ':')
 }
 
+/// A line in small letters above or below all others on its page. PDFs may list it anywhere.
+fn is_margin(lines: Vec<PrintLine>, p: Leaf, i: u64, plain: f64) -> bool {
+    if lines[i].named { return false }
+    let over = false
+    let under = false
+    for k in p.start..p.end {
+        if lines[k].y > lines[i].y + 4.0 { over = true }
+        if lines[k].y < lines[i].y - 4.0 { under = true }
+    }
+    // The number below a chapter's first page can be as large as the text.
+    if lines[i].size < plain * 0.85 { over != under } else { over && !under && is_number(lines[i].text) }
+}
+
+/// Whether a word is a page number, Roman ones and their misreadings such as "XVli" included.
+fn numbers_page(low: str) -> bool {
+    let s: [u8] = low
+    if is_number(low) { return s.len() <= 4 }
+    for c in s { if c != 'i' && c != 'v' && c != 'x' && c != 'l' && c != 'c' { return false } }
+    s.len() > 0 && s.len() <= 7
+}
+
+/// `text` in small letters without a page number at either end, and whether it had one.
+fn without_page(text: str) -> (str, bool) {
+    let words = std.text.lower(text).split_whitespace()
+    let n = words.len()
+    let first = n > 0 && numbers_page(words[0])
+    let last = n > 1 && numbers_page(words[n - 1])
+    let from: u64 = if first { 1 } else { 0 }
+    let out = ""
+    for i in from..(if last { n - 1 } else { n }) { out = "$out ${words[i]}" }
+    (out, first || last)
+}
+
 /// The lines left once running headers, footers and page numbers are gone.
 fn drop_edges(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
     let pages = leaves(lines)
@@ -213,10 +246,27 @@ fn drop_edges(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
         }
     }
     let few = std.num.max(pages.len() / 50, 3)
+    let plain = letter_size(lines)
+    let small: Map<str, u64> = Map.new()
+    let margins: Map<u64, bool> = Map.new()
+    let edges: Vec<u64> = []
+    for p in pages {
+        for i in p.start..p.end {
+            if !is_margin(lines, p, i, plain) { continue }
+            edges.push(i)
+            let (words, _) = without_page(lines[i].text)
+            small.insert(words.clone(), (small.lookup_str(words) ?? 0) + 1)
+        }
+    }
+    // The title above a page repeats, or stands next to its number.
+    for i in edges {
+        let (words, paged) = without_page(lines[i].text)
+        if paged || (small.lookup_str(words) ?? 0) > 1 { margins.insert(i, true) }
+    }
     let out: Vec<PrintLine> = Vec.with_capacity(lines.len())
     let i: u64 = 0
     for line in move lines {
-        let running = if fresh.contains(i) { false } else if keys.lookup(i) is .Some(key) {
+        let running = if margins.contains(i) { true } else if fresh.contains(i) { false } else if keys.lookup(i) is .Some(key) {
             // A bare number is a page number only when most pages carry one.
             let n = seen.lookup_str(key) ?? 0
             if key.len() == 1 { n * 2 > pages.len() } else { n >= few }
@@ -252,7 +302,7 @@ fn drop_code(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
 }
 
 pub fn lay_out(move printed: Vec<PrintLine>) -> Book {
-    let lines = drop_code(drop_edges(printed))
+    let lines = drop_figures(drop_code(drop_notes(drop_edges(join_rows(printed)))))
     let words = vocabulary(lines)
     let usual = pitch(lines)
     let plain = letter_size(lines)
@@ -287,8 +337,9 @@ pub fn lay_out(move printed: Vec<PrintLine>) -> Book {
             let text = if i == p.start || i + 1 == p.end { all[clipped(all)..all.len()] } else { all }
             if text.len() == 0 { continue }
             // Three stars open and close the notices around a Project Gutenberg text.
+            let torn = i == p.start && text[0] >= 'a' && text[0] <= 'z' && !ends_sentence(trim_end(book.text.view_range(start, book.text.len())))
             let stars = text.starts_with(std.bytes.of_str("***"))
-            let fresh = if i == p.start {
+            let fresh = if torn { false } else if i == p.start {
                 (in_by > INDENT || (!indented && ends_sentence(trim_end(book.text.view_range(start, book.text.len())))))
             } else {
                 (in_by > INDENT && !centred) || lines[i - 1].y - lines[i].y > usual * LOOSE
@@ -305,10 +356,11 @@ pub fn lay_out(move printed: Vec<PrintLine>) -> Book {
             let resized = big != (kind == .Heading) || (big && (apart || std.f64.abs(lines[i].size - was_size) > 1.0))
             was_size = lines[i].size
             let moved = lines[i].aside != (place == .Aside)
-            if moved || resized || stars || after_stars || (!big && word_core(lines[i].text).len() > 0 && (fresh || centred != was_centred)) {
+            if moved || resized || stars || after_stars || (!big && word_core(lines[i].text).len() > 0 && (fresh || (centred != was_centred && !torn))) {
                 book.shut(start, kind, place)
                 start = book.text.len()
             }
+            if lines[i].opens && book.opens is .None { book.opens = .Some(book.blocks.len()) }
             place = if lines[i].aside { .Aside } else { .Unsaid }
             kind = if big { .Heading } else { .Paragraph }
             was_centred = centred

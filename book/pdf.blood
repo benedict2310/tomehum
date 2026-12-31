@@ -47,6 +47,8 @@ pub struct PrintLine {
     pub named: bool = false
     /// The bookmark above it names an index or the like.
     pub aside: bool = false
+    /// The bookmark above it names the introduction, before any chapter.
+    pub opens: bool = false
     /// In letters of equal width, as listings are.
     pub mono: bool = false
 }
@@ -66,6 +68,18 @@ fn is_mono(page: bloodkit.Obj, unit: u64, next: u64) -> bool needs { PdfKit } {
 
 fn letter_x(page: bloodkit.Obj, at: u64) -> f64 needs { PdfKit } {
     if PdfKit.select(page, Span { from: at, count: 1 }) is .Some(one) { PdfKit.bounds(one, page).origin.x } else { 0.0 }
+}
+
+/// The first letter from `from` to `end` that stands below `y`. The line drops there once.
+fn line_break(page: bloodkit.Obj, from: u64, end: u64, y: f64) -> u64 needs { PdfKit } {
+    let low = from
+    let high = end - 1
+    while high - low > 1 {
+        let mid = (low + high) / 2
+        let at = if PdfKit.select(page, Span { from: mid, count: 1 }) is .Some(one) { PdfKit.bounds(one, page).origin.y } else { y }
+        if at < y { high = mid } else { low = mid }
+    }
+    high
 }
 
 /// A bookmark: a title and the page it leads to.
@@ -125,6 +139,7 @@ fn name_lines(mut lines: Vec<PrintLine>, marks: Vec<Bookmark>) {
     for i in 0..lines.len() { if !starts.contains(lines[i].page) { starts.insert(lines[i].page, i) } }
     // Lines from here on belong to a section to leave out.
     let from: Option<u64> = .None
+    let begun = false
     for m in marks {
         let .Some(first) = starts.lookup(m.page) else { continue }
         let want = letters_key(m.title)
@@ -148,8 +163,11 @@ fn name_lines(mut lines: Vec<PrintLine>, marks: Vec<Bookmark>) {
             }
             i += 1
         }
+        let low = std.text.lower(m.title)
+        if done && !begun && (low.starts_with("introduction") || low.starts_with("prologue")) { lines[at].opens = true }
+        if low.starts_with("introduction") || names_chapter(low) { begun = true }
         if from is .Some(k) { for j in k..std.num.max(k, at) { lines[j].aside = true } }
-        from = if is_aside(std.text.lower(m.title)) { .Some(at) } else { .None }
+        from = if is_aside(low) { .Some(at) } else { .None }
     }
     if from is .Some(k) { for j in k..lines.len() { lines[j].aside = true } }
 }
@@ -205,9 +223,25 @@ fn read_page(page: bloodkit.Obj, number: u64, mut out: Vec<PrintLine>) needs { P
             let tail = std.num.min(next - unit, 4)
             if PdfKit.select(page, Span { from: unit, count: 1 }) is .Some(first) && PdfKit.select(page, Span { from: next - tail, count: tail }) is .Some(rest) {
                 let box = PdfKit.bounds(rest, page)
-                spans.push((unit, next))
+                let from = PdfKit.bounds(first, page)
                 code = code || is_code(bytes[i..end])
-                out.push(PrintLine { page: number, x: PdfKit.bounds(first, page).origin.x, y: box.origin.y, size: box.size.height, text: std.text.trim(std.text.from_utf8_lossy(bytes[i..end])) })
+                let x = from.origin.x
+                let cut = i
+                // A page's header can run on into its first line.
+                if from.size.height < box.size.height * 0.9 && from.origin.y > box.origin.y + box.size.height {
+                    let mid = line_break(page, unit, next, (from.origin.y + box.origin.y) / 2.0)
+                    spans.push((unit, mid))
+                    for _ in unit..mid {
+                        cut += 1
+                        while cut < end && bytes[cut] & 0xC0 == 0x80 { cut += 1 }
+                    }
+                    cut = std.num.min(cut, end)
+                    out.push(PrintLine { page: number, x, y: from.origin.y, size: from.size.height, text: std.text.trim(std.text.from_utf8_lossy(bytes[i..cut])) })
+                    unit = mid
+                    x = letter_x(page, mid)
+                }
+                spans.push((unit, next))
+                out.push(PrintLine { page: number, x, y: box.origin.y, size: box.size.height, text: std.text.trim(std.text.from_utf8_lossy(bytes[cut..end])) })
             }
         }
         unit = next

@@ -183,6 +183,14 @@ fn App.open(mut a: App, path: str) needs { PdfKit, QueuePlayer, std.sys.Fs, std.
         let data = std.sys.Fs.read(path)?
         let id = book_id(data)
         if a.library.card(id) is .Some(c) {
+            // The library's copy has no pictures next to it, but this file may.
+            if format_of(path, data) == "HTML" && a.library.lacks_cover(id) {
+                let _ = try std.sys.Fs.remove(a.library.cover(id))
+                let _ = a.searched.remove(id)
+                a.bare.push((id.clone(), path.clone()))
+                if a.loaded && a.shelf.card.id == id { a.shelf.card.saved_again() }
+                c.saved_again()
+            }
             a.resume(c)
             return
         }

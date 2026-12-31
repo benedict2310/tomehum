@@ -91,6 +91,14 @@ pub fn Library.book(l: Library, c: Card) -> str { "${l.folder(c.id)}/${c.file}" 
 /// The picture on the book's cover: missing until it was looked for, and empty if there is none.
 pub fn Library.cover(l: Library, id: str) -> str { "${l.folder(id)}/cover.jpg" }
 
+pub fn Library.lacks_cover(l: Library, id: str) -> bool needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat(l.cover(id)) catch { std.sys.IoError { .. } => return true }
+    s.len == 0
+}
+
+/// Lets the audiobook be saved anew, although its audio is the same.
+pub fn Card.saved_again(mut c: Card) { if c.saved_sound == as_saved(c.sound) { c.saved_sound = c.sound.clone() } }
+
 pub fn Library.card(l: Library, id: str) -> Option<Card> needs { std.sys.Fs } {
     let said = std.sys.Fs.read_text("${l.folder(id)}/card") catch { _ => return .None }
     Card.read(id, said)

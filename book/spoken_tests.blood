@@ -1,0 +1,36 @@
+namespace bloodbook
+
+fn says(written: str, heading: bool, want: str) {
+    assert spoken(written, heading) == want
+}
+
+test "years are said in pairs" {
+    says("in July, 1805, and 1812.", false, "in July, eighteen oh five, and eighteen twelve.")
+    says("1789\u{2013}1799 and 1805-1807", false, "seventeen eighty-nine to seventeen ninety-nine and eighteen oh five to eighteen oh seven")
+    says("the 1920s, the 1800s", false, "the nineteen twenties, the eighteen hundreds")
+    says("1500 men", false, "fifteen hundred men")
+}
+
+test "other numbers are left alone" {
+    for s in ["$$1500", "\u{a3}1500", "1,805", "1805.5", "18050", "2024", "12:1805", "90 and 3rd"] { says(s, false, s) }
+}
+
+test "numerals are read as numbers after chapters and as ranks after names" {
+    says("CHAPTER XIV", true, "Chapter 14")
+    says("XIV.", true, "14.")
+    says("BOOK ONE: 1805", true, "Book One: eighteen oh five")
+    says("Louis XVI was. In Chapter IV, I", false, "Louis the sixteenth was. In Chapter 4, I")
+    says("World War II", false, "World War 2")
+    says("Then I went. Said I, MIX it", false, "Then I went. Said I, MIX it")
+}
+
+test "accents and dashes pass through" {
+    says("Pávlovna Schérer \u{2013} À propos\u{2026} \u{201c}St. Petersburg\u{201d}", false, "Pávlovna Schérer \u{2013} À propos\u{2026} \u{201c}Saint Petersburg\u{201d}")
+    says("No. 5. No. She left.", false, "number 5. No. She left.")
+}
+
+test "numerals that open a title are numbers" {
+    says("II. THE RED-HEADED LEAGUE", true, "2. The Red-Headed League")
+    says("\u{2014} II \u{2014}", true, "\u{2014} 2 \u{2014}")
+    says("CHAPTER IV. The Quilt", true, "Chapter 4. The Quilt")
+}

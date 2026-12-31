@@ -1,0 +1,68 @@
+/// Bloodbook: books to audiobooks with local voices. kit/ comes from BloodKit (MIT).
+Package {
+    name: "bloodbook"
+    version: "0.1.0"
+    toolchain: "0.0.28"
+    entry: "bloodbook.main"
+    caps: [.Env, .Stdio, .Fs, .Scheduler, .Process]
+    deps: [
+        Dep { name: "objc", source: .Blood, allow_ffi: true }
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "zip", source: .Blood }
+        Dep { name: "html", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "clock_gettime_nsec_np",
+            // Process, window and events
+            "NSApplication", "NSWindow", "NSString", "NSDate", "NSMenu", "NSMenuItem",
+            "sharedApplication", "setActivationPolicy:", "finishLaunching", "activateIgnoringOtherApps:", "isHidden",
+            "alloc", "new", "stringWithUTF8String:", "UTF8String", "dateWithTimeIntervalSinceNow:",
+            "initWithContentRect:styleMask:backing:defer:", "setTitle:", "setTitlebarAppearsTransparent:",
+            "setTitleVisibility:", "setReleasedWhenClosed:", "setContentMinSize:", "center", "makeKeyAndOrderFront:",
+            "contentView", "contentLayoutRect", "setWantsLayer:", "setLayer:", "frame", "backingScaleFactor", "windowNumber",
+            "isVisible", "isMiniaturized", "occlusionState", "mouseLocationOutsideOfEventStream", "pressedMouseButtons", "NSEvent",
+            "nextEventMatchingMask:untilDate:inMode:dequeue:", "sendEvent:", "type", "keyCode", "scrollingDeltaY", "hasPreciseScrollingDeltas", "modifierFlags",
+            "setMainMenu:", "addItem:", "setSubmenu:", "initWithTitle:action:keyEquivalent:",
+            "sel_registerName", "objc_retain", "objc_release",
+            // Letters
+            "CTFontCreateUIFontForLanguage", "CTFontGetAscent", "CTFontGetDescent", "CTFontGetGlyphsForCharacters",
+            "CTFontGetAdvancesForGlyphs", "CTFontDrawGlyphs", "CGColorSpaceCreateDeviceGray", "CGBitmapContextCreate",
+            "CGBitmapContextGetData", "CGContextSetGrayFillColor", "CFRelease",
+            "NSMutableDictionary", "NSNumber", "numberWithBool:", "setObject:forKey:", "CFAttributedStringCreate",
+            "CTLineCreateWithAttributedString", "CTLineGetTypographicBounds", "CTLineDraw", "CGContextSetTextPosition",
+            // File drops
+            "NSArray", "NSURL", "arrayWithObject:", "registerForDraggedTypes:", "draggingPasteboard", "stringForType:",
+            "URLWithString:", "path", "objc_allocateClassPair", "objc_registerClassPair", "class_addMethod",
+            "objc_setAssociatedObject", "objc_getAssociatedObject", "bk_drag_enter", "bk_drag_exit", "bk_drag_drop",
+            // PDF
+            "PDFDocument", "fileURLWithPath:", "initWithURL:", "isLocked", "pageCount", "pageAtIndex:", "string",
+            "selectionForRange:", "boundsForPage:", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",
+            // Voice
+            "ptts_*", "audiocpp_*", "bb_take_audio", "memset",
+            // Audio files
+            "ExtAudioFileCreateWithURL", "ExtAudioFileSetProperty", "ExtAudioFileWrite", "ExtAudioFileDispose",
+            // Playback
+            "AVQueuePlayer", "AVPlayerItem", "playerItemWithURL:", "insertItem:afterItem:", "removeAllItems", "currentItem",
+            "currentTime", "seekToTime:", "play", "pause", "setDefaultRate:",
+            // Metal
+            "MTLCreateSystemDefaultDevice", "CAMetalLayer", "MTLRenderPassDescriptor", "MTLRenderPipelineDescriptor",
+            "MTLTextureDescriptor", "setDevice:", "setPixelFormat:", "setDrawableSize:", "setContentsScale:",
+            "newCommandQueue", "newLibraryWithSource:options:error:", "localizedDescription", "newFunctionWithName:",
+            "setVertexFunction:", "setFragmentFunction:", "colorAttachments", "objectAtIndexedSubscript:",
+            "newRenderPipelineStateWithDescriptor:error:", "texture2DDescriptorWithPixelFormat:width:height:mipmapped:",
+            "setUsage:", "setStorageMode:", "newTextureWithDescriptor:", "nextDrawable", "texture", "commandBuffer",
+            "setTexture:", "setStoreAction:",
+            "renderCommandEncoderWithDescriptor:", "setRenderPipelineState:", "setFragmentTexture:atIndex:",
+            "newBufferWithLength:options:", "contents", "memcpy", "setVertexBuffer:offset:atIndex:", "setFragmentBuffer:offset:atIndex:",
+            "setBlendingEnabled:",
+            "setDestinationRGBBlendFactor:", "setDestinationAlphaBlendFactor:",
+            "setVertexBytes:length:atIndex:", "setFragmentBytes:length:atIndex:",
+            "drawPrimitives:vertexStart:vertexCount:instanceCount:", "endEncoding",
+            "presentDrawable:", "presentDrawable:afterMinimumDuration:", "commit",
+            "replaceRegion:mipmapLevel:withBytes:bytesPerRow:", "getBytes:bytesPerRow:fromRegion:mipmapLevel:", "waitUntilCompleted", "status",
+            "GPUStartTime", "GPUEndTime",
+        ]
+        macos: Link { frameworks: ["Cocoa", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "PDFKit", "Accelerate", "CoreML", "IOSurface", "CoreVideo", "Foundation", "AudioToolbox", "AVFoundation"], libs: ["ptts_ffi", "audiocpp", "c++", "iconv"], lib_dirs: ["vendor/lib"] }
+    }
+}

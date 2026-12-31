@@ -1,0 +1,308 @@
+/// The index of an MPEG-4 audiobook: one AAC track, and a text track naming its chapters.
+namespace bloodbook
+
+pub const PACKET: u64 = 1024
+
+/// One run of packets that lie together in the file.
+@derive(Copy)
+pub struct Chunk {
+    pub offset: u64
+    pub packets: u64
+}
+
+/// `start` is in packets from the start of the book. `offset` and `size` find its name in the file.
+pub struct Mark {
+    pub title: str
+    pub start: u64
+    pub offset: u64 = 0
+    pub size: u64 = 0
+}
+
+pub struct Tape {
+    pub title: str
+    pub author: str
+    pub rate: u64
+    /// Bytes of each packet.
+    pub sizes: Vec<u32>
+    pub chunks: Vec<Chunk>
+    pub marks: Vec<Mark>
+}
+
+fn put(mut out: std.bytes.Bytes, v: u64, bytes: u64) {
+    for i in 0..bytes { out.push_byte(((v >> ((bytes - 1 - i) * 8)) & 0xFF).to_u8()) }
+}
+
+fn zeros(mut out: std.bytes.Bytes, n: u64) { for _ in 0..n { out.push_byte(0) } }
+
+/// Starts a box and returns where, for `shut`.
+fn box(mut out: std.bytes.Bytes, name: str) -> u64 {
+    let at = out.len()
+    put(mut out, 0, 4)
+    out.push_str(name)
+    at
+}
+
+fn full_box(mut out: std.bytes.Bytes, name: str, version: u64, flags: u64) -> u64 {
+    let at = box(mut out, name)
+    put(mut out, version << 24 | flags, 4)
+    at
+}
+
+fn shut(mut out: std.bytes.Bytes, at: u64) {
+    let size = out.len() - at
+    for i in 0..4 { out.set(at + i, ((size >> ((3 - i) * 8)) & 0xFF).to_u8()) }
+}
+
+fn matrix(mut out: std.bytes.Bytes) {
+    for v in [0x10000u64, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000] { put(mut out, v, 4) }
+}
+
+pub fn m4b_head() -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    let at = box(mut out, "ftyp")
+    out.push_str("M4B ")
+    put(mut out, 0, 4)
+    out.push_str("M4B M4A mp42isom")
+    shut(mut out, at)
+    out
+}
+
+/// A chapter's name as a text sample in UTF-8.
+pub fn mark_sample(title: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    put(mut out, title.len(), 2)
+    out.push_str(title)
+    put(mut out, 12, 4)
+    out.push_str("encd")
+    put(mut out, 0x100, 4)
+    out
+}
+
+/// Packets of an ADTS file as byte ranges, without their headers.
+pub fn adts_packets(data: [u8]) -> Vec<std.Range> {
+    let out: Vec<std.Range> = []
+    let at: u64 = 0
+    while at + 7 <= data.len() && data[at] == 0xFF && data[at + 1] & 0xF0 == 0xF0 {
+        let size = (data[at + 3] & 3).to_u64() << 11 | data[at + 4].to_u64() << 3 | data[at + 5].to_u64() >> 5
+        let head: u64 = if data[at + 1] & 1 == 0 { 9 } else { 7 }
+        if size <= head || at + size > data.len() { break }
+        out.push(at + head..at + size)
+        at += size
+    }
+    out
+}
+
+fn track_head(mut out: std.bytes.Bytes, id: u64, flags: u64, ms: u64, volume: u64) {
+    let at = full_box(mut out, "tkhd", 1, flags)
+    zeros(mut out, 16)
+    put(mut out, id, 4)
+    put(mut out, 0, 4)
+    put(mut out, ms, 8)
+    zeros(mut out, 12)
+    put(mut out, volume, 2)
+    put(mut out, 0, 2)
+    matrix(mut out)
+    zeros(mut out, 8)
+    shut(mut out, at)
+}
+
+fn media_head(mut out: std.bytes.Bytes, rate: u64, length: u64, kind: str) {
+    let at = full_box(mut out, "mdhd", 1, 0)
+    zeros(mut out, 16)
+    put(mut out, rate, 4)
+    put(mut out, length, 8)
+    put(mut out, 0x55C40000, 4)
+    shut(mut out, at)
+    let h = full_box(mut out, "hdlr", 0, 0)
+    put(mut out, 0, 4)
+    out.push_str(kind)
+    zeros(mut out, 13)
+    shut(mut out, h)
+}
+
+fn data_here(mut out: std.bytes.Bytes) {
+    let at = box(mut out, "dinf")
+    let r = full_box(mut out, "dref", 0, 0)
+    put(mut out, 1, 4)
+    let u = full_box(mut out, "url ", 0, 1)
+    shut(mut out, u)
+    shut(mut out, r)
+    shut(mut out, at)
+}
+
+fn aac_entry(mut out: std.bytes.Bytes, rate: u64) {
+    let d = full_box(mut out, "stsd", 0, 0)
+    put(mut out, 1, 4)
+    let e = box(mut out, "mp4a")
+    zeros(mut out, 6)
+    put(mut out, 1, 2)
+    zeros(mut out, 8)
+    put(mut out, 1, 2)
+    put(mut out, 16, 2)
+    put(mut out, 0, 4)
+    put(mut out, rate << 16, 4)
+    let s = full_box(mut out, "esds", 0, 0)
+    // Stream descriptor, decoder settings (AAC-LC, mono, at 44.1 or 24 kHz) and the sync layer note.
+    let head: [u8; 27] = [3, 25, 0, 2, 0, 4, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0x7D, 0, 0, 0, 0x7D, 0, 5, 2, if rate == 44100 { 0x12 } else { 0x13 }, 0x08, 6, 1, 2]
+    for b in head { out.push_byte(b) }
+    shut(mut out, s)
+    shut(mut out, e)
+    shut(mut out, d)
+}
+
+fn audio_track(mut out: std.bytes.Bytes, t: Tape, ms: u64) {
+    let trak = box(mut out, "trak")
+    track_head(mut out, 1, 7, ms, 0x100)
+    if t.marks.len() > 0 {
+        let r = box(mut out, "tref")
+        let c = box(mut out, "chap")
+        put(mut out, 2, 4)
+        shut(mut out, c)
+        shut(mut out, r)
+    }
+    let mdia = box(mut out, "mdia")
+    media_head(mut out, t.rate, t.sizes.len() * PACKET, "soun")
+    let minf = box(mut out, "minf")
+    let smhd = full_box(mut out, "smhd", 0, 0)
+    put(mut out, 0, 4)
+    shut(mut out, smhd)
+    data_here(mut out)
+    let stbl = box(mut out, "stbl")
+    aac_entry(mut out, t.rate)
+    let stts = full_box(mut out, "stts", 0, 0)
+    put(mut out, 1, 4)
+    put(mut out, t.sizes.len(), 4)
+    put(mut out, PACKET, 4)
+    shut(mut out, stts)
+    let stsc = full_box(mut out, "stsc", 0, 0)
+    put(mut out, t.chunks.len(), 4)
+    for i in 0..t.chunks.len() {
+        put(mut out, i + 1, 4)
+        put(mut out, t.chunks[i].packets, 4)
+        put(mut out, 1, 4)
+    }
+    shut(mut out, stsc)
+    let stsz = full_box(mut out, "stsz", 0, 0)
+    put(mut out, 0, 4)
+    put(mut out, t.sizes.len(), 4)
+    for s in t.sizes { put(mut out, s.to_u64(), 4) }
+    shut(mut out, stsz)
+    let co = full_box(mut out, "co64", 0, 0)
+    put(mut out, t.chunks.len(), 4)
+    for c in t.chunks { put(mut out, c.offset, 8) }
+    shut(mut out, co)
+    shut(mut out, stbl)
+    shut(mut out, minf)
+    shut(mut out, mdia)
+    shut(mut out, trak)
+}
+
+fn packets_ms(t: Tape, packets: u64) -> u64 { packets * PACKET * 1000 / t.rate }
+
+fn mark_track(mut out: std.bytes.Bytes, t: Tape, ms: u64) {
+    let trak = box(mut out, "trak")
+    // Not enabled: players show it as chapters instead of playing it.
+    track_head(mut out, 2, 0, ms, 0)
+    let mdia = box(mut out, "mdia")
+    media_head(mut out, 1000, ms, "text")
+    let minf = box(mut out, "minf")
+    let gmhd = box(mut out, "gmhd")
+    let gmin = full_box(mut out, "gmin", 0, 0)
+    put(mut out, 0x40, 2)
+    zeros(mut out, 10)
+    shut(mut out, gmin)
+    let text = box(mut out, "text")
+    matrix(mut out)
+    shut(mut out, text)
+    shut(mut out, gmhd)
+    data_here(mut out)
+    let stbl = box(mut out, "stbl")
+    let stsd = full_box(mut out, "stsd", 0, 0)
+    put(mut out, 1, 4)
+    let e = box(mut out, "text")
+    zeros(mut out, 6)
+    put(mut out, 1, 2)
+    zeros(mut out, 44)
+    shut(mut out, e)
+    shut(mut out, stsd)
+    let n = t.marks.len()
+    let stts = full_box(mut out, "stts", 0, 0)
+    put(mut out, n, 4)
+    for i in 0..n {
+        let end = if i + 1 < n { packets_ms(t, t.marks[i + 1].start) } else { ms }
+        put(mut out, 1, 4)
+        put(mut out, end - packets_ms(t, t.marks[i].start), 4)
+    }
+    shut(mut out, stts)
+    let stsc = full_box(mut out, "stsc", 0, 0)
+    for v in [1u64, 1, 1, 1] { put(mut out, v, 4) }
+    shut(mut out, stsc)
+    let stsz = full_box(mut out, "stsz", 0, 0)
+    put(mut out, 0, 4)
+    put(mut out, n, 4)
+    for m in t.marks { put(mut out, m.size, 4) }
+    shut(mut out, stsz)
+    let co = full_box(mut out, "co64", 0, 0)
+    put(mut out, n, 4)
+    for m in t.marks { put(mut out, m.offset, 8) }
+    shut(mut out, co)
+    shut(mut out, stbl)
+    shut(mut out, minf)
+    shut(mut out, mdia)
+    shut(mut out, trak)
+}
+
+/// `name` is four bytes. `kind` is 1 for text and 21 for a number.
+fn tag(mut out: std.bytes.Bytes, name: [u8], kind: u64, value: [u8]) {
+    if value.len() == 0 { return }
+    let at = box(mut out, "")
+    out.push_bytes(name)
+    let d = box(mut out, "data")
+    put(mut out, kind, 4)
+    put(mut out, 0, 4)
+    out.push_bytes(value)
+    shut(mut out, d)
+    shut(mut out, at)
+}
+
+fn tags(mut out: std.bytes.Bytes, t: Tape) {
+    let udta = box(mut out, "udta")
+    let meta = full_box(mut out, "meta", 0, 0)
+    let h = full_box(mut out, "hdlr", 0, 0)
+    put(mut out, 0, 4)
+    out.push_str("mdirappl")
+    zeros(mut out, 9)
+    shut(mut out, h)
+    let ilst = box(mut out, "ilst")
+    tag(mut out, [0xA9, 'n', 'a', 'm'], 1, t.title)
+    tag(mut out, [0xA9, 'a', 'l', 'b'], 1, t.title)
+    tag(mut out, [0xA9, 'A', 'R', 'T'], 1, t.author)
+    tag(mut out, [0xA9, 'g', 'e', 'n'], 1, "Audiobook")
+    tag(mut out, "stik", 21, [2])
+    shut(mut out, ilst)
+    shut(mut out, meta)
+    shut(mut out, udta)
+}
+
+/// The part that goes after the sound.
+pub fn m4b_index(t: Tape) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(t.sizes.len() * 4 + 65536)
+    let ms = packets_ms(t, t.sizes.len())
+    let moov = box(mut out, "moov")
+    let mvhd = full_box(mut out, "mvhd", 1, 0)
+    zeros(mut out, 16)
+    put(mut out, 1000, 4)
+    put(mut out, ms, 8)
+    put(mut out, 0x10000, 4)
+    put(mut out, 0x100, 2)
+    zeros(mut out, 10)
+    matrix(mut out)
+    zeros(mut out, 24)
+    put(mut out, 3, 4)
+    shut(mut out, mvhd)
+    audio_track(mut out, t, ms)
+    if t.marks.len() > 0 { mark_track(mut out, t, ms) }
+    tags(mut out, t)
+    shut(mut out, moov)
+    out
+}

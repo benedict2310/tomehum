@@ -1,0 +1,14 @@
+namespace bloodbook
+
+test "ADTS frames are found without their headers" {
+    // Two frames of 9 and 10 bytes, then a cut-off one.
+    let data: [u8; 26] = [
+        0xFF, 0xF1, 0x58, 0x40, 0x01, 0x3F, 0xFC, 1, 2
+        0xFF, 0xF1, 0x58, 0x40, 0x01, 0x5F, 0xFC, 3, 4, 5
+        0xFF, 0xF1, 0x58, 0x40, 0x01, 0x5F, 0xFC
+    ]
+    let found = adts_packets(data)
+    assert found.len() == 2
+    assert found[0].cur == 7 && found[0].end == 9
+    assert found[1].cur == 16 && found[1].end == 19
+}

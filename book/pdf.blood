@@ -1,0 +1,120 @@
+/// Reads PDFs with the system's PDFKit. Workers each open the file and take a run of pages.
+namespace bloodbook
+
+pub shareable extern service PdfKit {
+    @objc_class("PDFDocument") fn document_class() -> objc.ObjcClass
+    @objc_class("NSURL") fn url_class() -> objc.ObjcClass
+    @objc_class("NSString") fn string_class() -> objc.ObjcClass
+    @objc("stringWithUTF8String:") fn string(c: objc.ObjcClass, s: std.ffi.CStr) -> bloodkit.Obj
+    @objc("fileURLWithPath:") fn file(c: objc.ObjcClass, path: bloodkit.Obj) -> bloodkit.Obj
+    @objc("alloc") fn alloc(c: objc.ObjcClass) -> bloodkit.Obj
+    @objc("initWithURL:") fn open(d: bloodkit.Obj, url: bloodkit.Obj) -> Option<bloodkit.Obj>
+    @objc("isLocked") fn locked(d: bloodkit.Obj) -> bool
+    @objc("pageCount") fn count(d: bloodkit.Obj) -> u64
+    @objc("pageAtIndex:") fn page(d: bloodkit.Obj, i: u64) -> Option<bloodkit.Obj>
+    @objc("string") fn text(page: bloodkit.Obj) -> Option<bloodkit.Obj>
+    @objc("UTF8String") fn utf8(s: bloodkit.Obj) -> std.ffi.CStr
+    @objc("selectionForRange:") fn select(page: bloodkit.Obj, move span: Span) -> Option<bloodkit.Obj>
+    @objc("boundsForPage:") fn bounds(chosen: bloodkit.Obj, page: bloodkit.Obj) -> objc.CgRect
+    fn release(o: bloodkit.Obj) = "objc_release"
+    fn push() -> bloodkit.Obj = "objc_autoreleasePoolPush"
+    fn pop(pool: bloodkit.Obj) = "objc_autoreleasePoolPop"
+}
+
+/// Letters of a page, as Foundation's `NSRange`.
+@repr(C)
+pub struct Span {
+    from: u64
+    count: u64
+}
+
+/// One printed line. `x` is its left edge, `y` its height above the page's bottom and `size`
+/// the height of its letters, in points.
+pub struct PrintLine {
+    pub page: u64
+    pub x: f64
+    pub y: f64
+    pub size: f64 = 10.0
+    pub text: str
+}
+
+const PAGES_EACH: u64 = 24
+
+fn open_pdf(path: str) -> bloodkit.Obj needs { PdfKit } fails { Unreadable } {
+    let found = provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => fail Unreadable { why: "This PDF can't be opened." } }
+        PdfKit.open(PdfKit.alloc(PdfKit.document_class()), PdfKit.file(PdfKit.url_class(), PdfKit.string(PdfKit.string_class(), c)))
+    }
+    let .Some(d) = found else { fail Unreadable { why: "This PDF is damaged." } }
+    d
+}
+
+pub fn read_pdf(path: str) -> Book needs { PdfKit, std.tasks.Tasks } fails { Unreadable } {
+    let pages = count_pages(path)?
+    let runs: Vec<u64> = []
+    let from: u64 = 0
+    while from < pages {
+        runs.push(from)
+        from += PAGES_EACH
+    }
+    let parts = std.tasks.par_map_dynamic(runs, 1) { first => read_pages(path, first, std.num.min(first + PAGES_EACH, pages)) }
+    let lines: Vec<PrintLine> = []
+    for part in move parts { for l in move part { lines.push(l) } }
+    if lines.len() == 0 { fail Unreadable { why: "This PDF is a scan: it holds pictures of pages, not text." } }
+    lay_out(lines)
+}
+
+fn count_pages(path: str) -> u64 needs { PdfKit } fails { Unreadable } {
+    let pool = PdfKit.push()
+    defer PdfKit.pop(pool)
+    let d = open_pdf(path)?
+    defer PdfKit.release(d)
+    if PdfKit.locked(d) { fail Unreadable { why: "This PDF is locked with a password." } }
+    PdfKit.count(d)
+}
+
+fn read_pages(path: str, first: u64, end: u64) -> Vec<PrintLine> needs { PdfKit } {
+    let out: Vec<PrintLine> = []
+    let pool = PdfKit.push()
+    defer PdfKit.pop(pool)
+    let d = open_pdf(path) catch { Unreadable { .. } => return out }
+    defer PdfKit.release(d)
+    for p in first..end {
+        let inner = PdfKit.push()
+        defer PdfKit.pop(inner)
+        if PdfKit.page(d, p) is .Some(page) { read_page(page, p, mut out) }
+    }
+    out
+}
+
+fn read_page(page: bloodkit.Obj, number: u64, mut out: Vec<PrintLine>) needs { PdfKit } {
+    let .Some(s) = PdfKit.text(page) else { return }
+    let all = PdfKit.utf8(s).to_str() ?? ""
+    let bytes: [u8] = all
+    // PDFKit counts UTF-16 units.
+    let unit: u64 = 0
+    let i: u64 = 0
+    while i < bytes.len() {
+        while i < bytes.len() && is_space(bytes[i]) {
+            unit += 1
+            i += 1
+        }
+        let end = i
+        let next = unit
+        while end < bytes.len() && bytes[end] != '\n' && bytes[end] != '\r' {
+            let c = bytes[end]
+            if c & 0xC0 != 0x80 { next += if c >= 0xF0 { 2 } else { 1 } }
+            end += 1
+        }
+        if end > i {
+            // The end of a line tells its height, because the first letter may be a drop capital.
+            let tail = std.num.min(next - unit, 4)
+            if PdfKit.select(page, Span { from: unit, count: 1 }) is .Some(first) && PdfKit.select(page, Span { from: next - tail, count: tail }) is .Some(rest) {
+                let box = PdfKit.bounds(rest, page)
+                out.push(PrintLine { page: number, x: PdfKit.bounds(first, page).origin.x, y: box.origin.y, size: box.size.height, text: std.text.trim(std.text.from_utf8_lossy(bytes[i..end])) })
+            }
+        }
+        unit = next
+        i = end
+    }
+}

@@ -1,0 +1,189 @@
+/// Speaks a book into small audio files on every core. A file's name comes from its words
+/// and voice, so finished ones are found again after quitting or moving the start.
+namespace bloodbook
+
+/// Pieces in one file: about half a minute, so the first is ready quickly.
+const RUN: u64 = 4
+
+pub struct Run {
+    pub first: u64
+    pub end: u64
+    pub key: str
+}
+
+/// What the voice is given for a piece.
+pub fn words_of(script: Script, p: Piece) -> str { spoken(script.text.view_range(p.start, p.end), script.lines[p.line].role == .Chapter) }
+
+/// Groups pieces into files. A chapter always starts a new one, so moving the start
+/// only changes files up to the next chapter.
+pub fn runs_of(script: Script, pieces: Vec<Piece>, voice: str) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let first: u64 = 0
+    while first < pieces.len() {
+        let end = first + 1
+        while end < pieces.len() && end - first < RUN {
+            let p = pieces[end]
+            if p.line != pieces[end - 1].line && script.lines[p.line].role == .Chapter { break }
+            end += 1
+        }
+        let h = std.hash.Blake3.new()
+        h.update(voice)
+        for i in first..end {
+            let p = pieces[i]
+            h.update([0, match p.rest { .Sentence => 1, .Paragraph => 2, .Chapter => 3 }])
+            h.update(words_of(script, p))
+        }
+        out.push(Run { first, end, key: short_hex(h.finish()) })
+        first = end
+    }
+    out
+}
+
+pub fn audio_path(folder: str, run: Run) -> str { "$folder/${run.key}.aac" }
+
+/// The encoder puts this much silence in front of every file.
+const LEAD_IN: u64 = 2112
+
+/// Cue files count in 24,000ths of a second whatever the voice. Second at which each piece of a finished run starts, then where the run ends.
+pub fn cues(folder: str, run: Run) -> Vec<f64> needs { std.sys.Fs } {
+    let said = std.sys.Fs.read_text("$folder/${run.key}.cue") catch { _ => "" }
+    let out: Vec<f64> = [0.0]
+    let at = LEAD_IN
+    for n in numbers(said) {
+        at += n
+        out.push(at.to_f64() / RATE.to_f64())
+    }
+    out
+}
+
+fn speak_run(reader: Reader, script: Script, pieces: Vec<Piece>, run: Run, folder: str, say: |str| -> Result<Vec<f32>, Mute>) -> f64 needs { Speech, AudioFile, PdfKit, std.sys.Fs } fails { Mute, std.sys.IoError } {
+    let to = audio_path(folder, run)
+    if std.sys.Fs.exists(to)? { return 0.0 }
+    let rate = reader.rate().to_u64()
+    let sound: Vec<f32> = []
+    let lengths = std.bytes.Bytes.new()
+    for i in run.first..run.end {
+        let p = pieces[i]
+        let before = sound.len()
+        let pcm = match say(words_of(script, p)) {
+            .Ok(x) => x
+            .Err(e) => fail e
+        }
+        for x in pcm { sound.push(x) }
+        for _ in 0..rest_samples(p.rest, rate) { sound.push(0.0) }
+        lengths.push_str("${(sound.len() - before) * 24000 / rate} ")
+    }
+    let seconds = sound.len().to_f64() / rate.to_f64()
+    let part = "$to.part"
+    write_aac(part, mut sound, reader.rate())?
+    std.sys.Fs.write("$folder/${run.key}.cue", lengths.view_of().to_vec())?
+    std.sys.Fs.rename(part, to)?
+    seconds
+}
+
+/// Speaks the runs `folder` still lacks, in order, while process `parent` lives (0 for always).
+/// Returns the seconds of audio made. The fast voice takes one run per core; the rich one
+/// spreads each piece over the cores itself.
+pub fn render(parent: u64, reader: Reader, voice_folder: str, script: Script, pieces: Vec<Piece>, runs: Vec<Run>, folder: str) -> f64
+    needs { Speech, Studio, AudioFile, PdfKit, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Mute } {
+    let total: f64 = 0.0
+    match reader {
+        .Fast => {
+            let loaded = Voice.open(voice_folder, "en")?
+            defer Voice.close(loaded)
+            let made = std.tasks.par_map_dynamic(runs, 1) { run => render_one(parent, loaded, script, pieces, run, folder) }
+            for m in made {
+                match m {
+                    .Ok(s) => total += s
+                    .Err(e) => fail Mute { why: e.why.clone() }
+                }
+            }
+        }
+        .Rich => {
+            let loaded = RichVoice.open(voice_folder, 8)?
+            defer RichVoice.close(loaded)
+            for run in runs {
+                if !watched(parent) { fail closed() }
+                total += speak_run(.Rich, script, pieces, run, folder) { words => said_rich(loaded, words) } catch {
+                    std.sys.IoError { .. } => fail unsaved()
+                    _ => ?
+                }
+            }
+        }
+    }
+    total
+}
+
+fn said_fast(mut v: Voice, words: str) -> Result<Vec<f32>, Mute> needs { Speech } {
+    let pcm = v.speak(words, 7) catch { Mute { why } => return .Err(Mute { why }) }
+    .Ok(pcm)
+}
+
+fn said_rich(v: RichVoice, words: str) -> Result<Vec<f32>, Mute> needs { Studio } {
+    full_take(words, Reader.Rich.rate().to_u64()) { seed =>
+        let pcm = v.speak(words, seed) catch { Mute { why } => return .Err(Mute { why }) }
+        .Ok(pcm)
+    }
+}
+
+/// The rich voice sometimes leaves words out, and another seed brings them back.
+const TAKES: u64 = 3
+/// Milliseconds of sound per letter. The rich voice took 41 to 69 on 100 pieces of War and Peace,
+/// so less than this means missing text. A gap of a few words in a long piece still passes.
+const QUICKEST: u64 = 40
+
+/// Milliseconds of `pcm` that are not silence.
+fn sounding(pcm: Vec<f32>, rate: u64) -> u64 {
+    let step = rate / 100
+    let out: u64 = 0
+    let i: u64 = 0
+    while i + step <= pcm.len() {
+        let peak: f32 = 0.0
+        for k in i..i + step { peak = std.num.max(peak, std.f32.abs(pcm[k])) }
+        if peak > 0.01 { out += 10 }
+        i += step
+    }
+    out
+}
+
+/// The first take long enough for its words, or the longest of `TAKES`.
+pub fn full_take(words: str, rate: u64, say: |u64| -> Result<Vec<f32>, Mute>) -> Result<Vec<f32>, Mute> {
+    let letters: u64 = 0
+    let bytes: [u8] = words
+    for c in bytes { if c < 128 || c >= 192 { letters += 1 } }
+    let best: Vec<f32> = []
+    let longest: u64 = 0
+    for n in 0..TAKES {
+        let pcm = match say(7 + n) {
+            .Ok(x) => x
+            .Err(e) => return .Err(e)
+        }
+        let long = sounding(pcm, rate)
+        if n == 0 || long > longest {
+            best = pcm
+            longest = long
+        }
+        if longest >= letters * QUICKEST { break }
+    }
+    .Ok(best)
+}
+
+fn closed() -> Mute { Mute { why: "Bloodbook was closed." } }
+fn unsaved() -> Mute { Mute { why: "The audio can't be saved. Is the disk full?" } }
+
+fn watched(parent: u64) -> bool needs { std.sys.Process } {
+    if parent == 0 { return true }
+    std.sys.Process.kill(parent, 0) catch { _ => return false }
+    true
+}
+
+fn render_one(parent: u64, loaded: Voice, script: Script, pieces: Vec<Piece>, run: Run, folder: str) -> Result<f64, Mute> needs { Speech, AudioFile, PdfKit, std.sys.Fs, std.sys.Process } {
+    if !watched(parent) { return .Err(closed()) }
+    let voice = loaded.share()
+    defer Voice.close(voice)
+    let s = speak_run(.Fast, script, pieces, run, folder) { words => said_fast(mut voice, words) } catch {
+        Mute { why } => return .Err(Mute { why })
+        std.sys.IoError { .. } => return .Err(unsaved())
+    }
+    .Ok(s)
+}

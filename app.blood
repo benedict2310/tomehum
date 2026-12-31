@@ -1,0 +1,624 @@
+/// The window: a place to drop a book, then the book with its starting line.
+namespace bloodbook
+
+const WINDOW: bloodkit.WindowConfig = bloodkit.WindowConfig { title: "Bloodbook", width: 980.0, height: 720.0, min_width: 720.0, min_height: 480.0, background: true }
+
+const PAPER: str = r#"
+fragment float4 scene_fragment(Full in [[stage_in]], constant Frame &f [[buffer(0)]]) {
+    float3 low = float3(.012, .012, .018), high = float3(.030, .026, .040);
+    float3 color = mix(high, low, in.uv.y);
+    // `pull` is 1 while a file hovers over the window.
+    float2 p = in.uv - float2(.5, .5);
+    color += f.pull * float3(.10, .045, .02) * exp(-5. * dot(p, p));
+    return float4(color, 1.);
+}
+"#
+
+const INK: bloodkit.Ink = bloodkit.Ink { r: 0.93, g: 0.91, b: 0.87, a: 1.0 }
+const QUIET: bloodkit.Ink = bloodkit.Ink { r: 0.93, g: 0.91, b: 0.87, a: 0.55 }
+const FAINT: bloodkit.Ink = bloodkit.Ink { r: 0.93, g: 0.91, b: 0.87, a: 0.10 }
+const EMBER: bloodkit.Ink = bloodkit.Ink { r: 0.95, g: 0.47, b: 0.22, a: 1.0 }
+
+const ROW: f32 = 34.0
+const LEFT: f32 = 48.0
+const LIST_TOP: f32 = 156.0
+const BAR: f32 = 88.0
+const SPEEDS: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 0.8]
+
+struct Shelf {
+    title: str
+    author: str
+    script: Script
+    minutes: u64
+    path: str = ""
+}
+
+fn Shelf.empty() -> Shelf {
+    Shelf { title: "", author: "", script: Script { text: std.bytes.Bytes.new(), lines: [] }, minutes: 0 }
+}
+
+/// What a helper process is doing for the window.
+@derive(Copy, Eq)
+enum Errand { Speak, Export, Voice }
+
+struct App {
+    loaded: bool = false
+    shelf: Shelf
+    problem: str = ""
+    /// The first line shown in the list.
+    top: u64 = 0
+    /// Points of line `top` already scrolled past.
+    slide: f32 = 0.0
+    quads: Vec<bloodkit.Quad>
+    library: Library
+    player: Player
+    /// Reading has begun, so the start is fixed and lines are places to jump to.
+    begun: bool = false
+    has_voice: bool = false
+    /// The voice being downloaded, also while it waits for a connection.
+    fetching: Option<Reader> = .None
+    /// When and with how many bytes the download last started, and when to try again.
+    since: f32 = 0.0
+    had: u64 = 0
+    again: f32 = 0.0
+    /// Piece to go on from once the chosen voice is downloaded.
+    waiting: Option<u64> = .None
+    pieces: Vec<Piece> = []
+    runs: Vec<Run> = []
+    ready: Vec<bool> = []
+    spoken: u64 = 0
+    /// Next run to look for on disk.
+    probe: u64 = 0
+    helpers: Vec<std.sys.IoChild> = []
+    errands: Vec<Errand> = []
+    note: str = ""
+    speed: u64 = 0
+    /// Cues of run `cued`, or of none when empty.
+    cue: Vec<f64> = []
+    cued: u64 = 0
+    piece: u64 = 0
+    clock: f32 = 0.0
+    /// Until this time the reader is looking around, so the list stays put.
+    calm: f32 = 0.0
+}
+
+fn file_title(path: str) -> str {
+    let name = std.path.file_name_in(std.path.host_flavor(), path) catch { std.NotFound { .. } => return "Untitled" }
+    let bytes: [u8] = name
+    let at = bytes.len()
+    while at > 0 && bytes[at - 1] != '.' { at -= 1 }
+    if at < 2 { name.clone() } else { std.text.from_utf8_lossy(bytes[0..at - 1]) }
+}
+
+fn App.open(mut a: App, path: str) needs { PdfKit, QueuePlayer, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    a.problem = ""
+    try {
+        let data = std.sys.Fs.read(path)?
+        let book = open_book(path, data)?
+        let script = clean(book)
+        a.leave()
+        // About 15 letters a second is an unhurried reading pace.
+        let minutes = script.text.len() / (15 * 60)
+        let place = a.library.place(script)
+        if place is .Some(p) { script.first = p.first }
+        a.top = script.first
+        a.slide = 0.0
+        a.loaded = true
+        a.shelf = Shelf {
+            title: if book.title == "" { file_title(path) } else { book.title.clone() }
+            author: book.author.clone()
+            script
+            minutes
+            path: path.clone()
+        }
+        a.waiting = .None
+        if place is .Some(p) {
+            if a.has_voice { a.begin(p.piece) } else { a.waiting = .Some(p.piece) }
+        }
+    } catch {
+        Unreadable { why } => a.problem = why
+        std.sys.IoError { .. } => a.problem = "This file can't be opened."
+    }
+}
+
+/// Stops reading and speaking, keeping the place.
+fn App.leave(mut a: App) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
+    if a.begun { a.keep_place() }
+    a.player.set_playing(false)
+    a.player.go(0, 0, 0.0)
+    a.stop(.Speak)
+    a.begun = false
+    a.note = ""
+}
+
+fn App.close(move a: App) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
+    a.leave()
+    a.player.close()
+    let App { helpers, .. } = a
+    Vec.drain_with(move helpers) { move child => std.sys.IoChild.abort(child) }
+}
+
+fn App.keep_place(a: App) needs { std.sys.Fs } {
+    a.library.keep_place(a.shelf.script, Place { first: a.shelf.script.first, piece: a.piece })
+}
+
+fn App.busy(a: App, what: Errand) -> bool {
+    for e in a.errands { if e == what { return true } }
+    false
+}
+
+fn App.stop(mut a: App, what: Errand) needs { std.sys.Process } {
+    let i: u64 = 0
+    while i < a.errands.len() {
+        if a.errands[i] == what {
+            let _ = a.errands.swap_remove(i) catch { std.NotFound { .. } => return }
+            let child = a.helpers.swap_remove(i) catch { std.NotFound { .. } => return }
+            std.sys.IoChild.abort(child)
+        } else {
+            i += 1
+        }
+    }
+}
+
+/// Starts reading at a piece, with the rest spoken behind it.
+fn App.begin(mut a: App, piece: u64) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
+    a.pieces = cut(a.shelf.script)
+    a.runs = runs_of(a.shelf.script, a.pieces, a.library.reader.recipe())
+    a.ready = Vec.filled(a.runs.len(), false)
+    a.spoken = 0
+    a.begun = true
+    a.waiting = .None
+    a.probe = 0
+    for _ in 0..a.runs.len() { a.look() }
+    a.cue = []
+    a.jump(std.num.min(piece, a.pieces.len().saturating_sub(1)))
+}
+
+/// Checks the next unfinished run.
+fn App.look(mut a: App) needs { std.sys.Fs } {
+    let n = a.runs.len()
+    if a.spoken == n { return }
+    let tried: u64 = 0
+    while a.ready[a.probe] && tried < n {
+        a.probe = (a.probe + 1) % n
+        tried += 1
+    }
+    if std.sys.Fs.exists(audio_path(a.library.audio(), a.runs[a.probe])) ?? false {
+        a.ready[a.probe] = true
+        a.spoken += 1
+    }
+    a.probe = (a.probe + 1) % n
+}
+
+fn App.run_of(a: App, piece: u64) -> u64 {
+    let low: u64 = 0
+    let high = a.runs.len()
+    while high - low > 1 {
+        let mid = (low + high) / 2
+        if a.runs[mid].first <= piece { low = mid } else { high = mid }
+    }
+    low
+}
+
+fn App.jump(mut a: App, piece: u64) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
+    if a.runs.len() == 0 { return }
+    let run = a.run_of(piece)
+    a.piece = piece
+    a.player.go(run, piece - a.runs[run].first, 0.0)
+    a.calm = 0.0
+    a.probe = run
+    a.keep_place()
+    // Speech is made in reading order, so a jump to an unspoken part starts there.
+    if a.spoken < a.runs.len() && (!a.ready[run] || !a.busy(.Speak)) { a.speak(run) }
+}
+
+fn App.speak(mut a: App, from: u64) needs { std.sys.Process } {
+    a.stop(.Speak)
+    let child = a.library.speak(a.shelf.path, a.shelf.script.first, from) catch {
+        std.sys.IoError { .. } => {
+            a.note = "The voice could not be started."
+            return
+        }
+    }
+    a.helpers.push(child)
+    a.errands.push(.Speak)
+}
+
+fn App.fetch(mut a: App) needs { std.sys.Fs, std.sys.Process } {
+    a.stop(.Voice)
+    a.fetching = .Some(a.library.reader)
+    a.note = ""
+    a.start_fetch()
+}
+
+fn App.start_fetch(mut a: App) needs { std.sys.Fs, std.sys.Process } {
+    let .Some(r) = a.fetching else { return }
+    a.since = a.clock
+    a.had = a.library.fetched(r)
+    let child = a.library.fetch_voice(r) catch {
+        std.sys.IoError { .. } => {
+            a.fetching = .None
+            a.note = "The download could not be started."
+            return
+        }
+    }
+    a.helpers.push(child)
+    a.errands.push(.Voice)
+}
+
+/// Keeps a finished voice. After a lost connection the download goes on by itself.
+fn App.end_fetch(mut a: App, code: u8) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
+    let .Some(r) = a.fetching else { return }
+    let got = a.library.fetched(r)
+    if got < r.bytes() {
+        match code {
+            22 => a.note = "The voice is not available right now. Try again later."
+            23 => a.note = "The disk is full. Free some space, then resume."
+            _ => {
+                a.again = a.clock + (if got > a.had { 1.0 } else { 8.0 })
+                return
+            }
+        }
+        a.fetching = .None
+        return
+    }
+    a.fetching = .None
+    a.library.keep_voice(r) catch { std.sys.IoError { .. } => a.note = "The voice could not be saved." }
+    if r != a.library.reader {
+        a.note = "The ${r.name()} voice is ready."
+        return
+    }
+    a.has_voice = a.library.has_voice()
+    if a.has_voice && a.waiting is .Some(piece) { a.begin(piece) }
+}
+
+/// Goes on at the same place with the other voice.
+fn App.change_voice(mut a: App) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
+    let from: Option<u64> = if a.begun { .Some(a.piece) } else { a.waiting }
+    let playing = a.player.playing
+    a.leave()
+    a.library.choose(a.library.reader.other())
+    a.has_voice = a.library.has_voice()
+    a.waiting = from
+    if from is .Some(piece) && a.has_voice {
+        a.begin(piece)
+        a.player.set_playing(playing)
+    }
+}
+
+fn App.export(mut a: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let name = std.text.replace(a.shelf.title, "/", "-")
+    let stem = "${std.sys.Env.var("HOME") ?? "/tmp"}/Downloads/$name"
+    let to = "$stem.m4b"
+    let copy: u64 = 2
+    while std.sys.Fs.exists(to) ?? false {
+        to = "$stem $copy.m4b"
+        copy += 1
+    }
+    let child = a.library.export(a.shelf.path, a.shelf.script.first, to) catch {
+        std.sys.IoError { .. } => {
+            a.note = "The audiobook could not be saved."
+            return
+        }
+    }
+    a.note = "Saving the audiobook\u{2026}"
+    a.helpers.push(child)
+    a.errands.push(.Export)
+}
+
+/// Follows the player and the helpers. Runs whether or not the window can be seen.
+fn App.tick(mut a: App) needs { QueuePlayer, PdfKit, std.sys.Fs, std.sys.Process } {
+    let i: u64 = 0
+    while i < a.helpers.len() {
+        let ended = a.helpers[i].try_wait() catch { std.sys.IoError { .. } => .Some(std.sys.Exit.Unknown) }
+        let .Some(exit) = ended else {
+            i += 1
+            continue
+        }
+        let what = a.errands.swap_remove(i) catch { std.NotFound { .. } => return }
+        let child = a.helpers.swap_remove(i) catch { std.NotFound { .. } => return }
+        let _ = try std.sys.IoChild.close_exit(child)
+        let fine = exit is .Code { code } && code == 0
+        match what {
+            .Speak => if !fine { a.note = a.library.complaint() }
+            .Export => a.note = if fine { "Saved to Downloads." } else { a.library.complaint() }
+            .Voice => a.end_fetch(match exit { .Code { code } => code, _ => 0 })
+        }
+    }
+    if a.fetching is .Some(_) && !a.busy(.Voice) && a.clock >= a.again { a.start_fetch() }
+    if !a.begun { return }
+    for _ in 0..24 { a.look() }
+    if !a.player.tick(a.runs, a.library.audio()) { a.note = "No sound. Check the output device." }
+    if a.player.run >= a.runs.len() {
+        a.player.set_playing(false)
+        a.jump(0)
+        return
+    }
+    if a.player.waiting() { return }
+    if a.cue.len() == 0 || a.cued != a.player.run {
+        a.cue = cues(a.library.audio(), a.runs[a.player.run])
+        a.cued = a.player.run
+    }
+    let run = a.runs[a.player.run]
+    let at = a.player.at()
+    let k: u64 = 0
+    while k + 1 < run.end - run.first && k + 1 < a.cue.len() && at >= a.cue[k + 1] { k += 1 }
+    // A new file reads as zero until its seek lands.
+    if at > 0.0 && run.first + k != a.piece {
+        a.piece = run.first + k
+        a.keep_place()
+    }
+}
+
+/// Moves by `by` seconds, into the run before when needed.
+fn App.skip(mut a: App, by: f64) needs { QueuePlayer, std.sys.Fs } {
+    if a.player.waiting() { return }
+    let run = a.player.run
+    let to = a.player.at() + by
+    let length = if a.cue.len() > 0 { a.cue[a.cue.len() - 1] } else { 0.0 }
+    if to < 0.0 && run > 0 && a.ready[run - 1] {
+        let before = cues(a.library.audio(), a.runs[run - 1])
+        a.player.go(run - 1, 0, std.num.max(before[before.len() - 1] + to, 0.0))
+    } else if to > length && run + 1 < a.runs.len() {
+        a.player.go(run + 1, 0, to - length)
+    } else {
+        a.player.go(run, 0, std.num.max(to, 0.0))
+    }
+}
+
+/// The line being read, or the marked start before reading begins.
+fn App.line(a: App) -> u64 {
+    if a.begun && a.piece < a.pieces.len() { a.pieces[a.piece].line } else { a.shelf.script.first }
+}
+
+/// Eases the list so the line being read stays in its upper third.
+fn App.follow(mut a: App, height: f32) {
+    if !a.begun || a.clock < a.calm { return }
+    let want = std.num.max(a.line().to_f32() * ROW - (height - LIST_TOP - BAR) * 0.3, 0.0)
+    let gap = want - (a.top.to_f32() * ROW + a.slide)
+    if gap > -1.0 && gap < 1.0 { return }
+    let step = if gap > 1500.0 || gap < -1500.0 { gap } else { gap * 0.12 }
+    a.scroll(0.0 - step, height)
+}
+
+/// Moves the list by `by` points, keeping its last page in view.
+fn App.scroll(mut a: App, by: f32, height: f32) {
+    let shown = std.num.max((height - LIST_TOP - BAR) / ROW, 1.0).to_u64()
+    let last = a.shelf.script.lines.len().saturating_sub(shown).to_f64() * ROW.to_f64()
+    let at = a.top.to_f64() * ROW.to_f64() + a.slide.to_f64() - by.to_f64()
+    let held = std.num.min(std.num.max(at, 0.0), last)
+    a.top = (held / ROW.to_f64()).to_u64()
+    a.slide = (held - a.top.to_f64() * ROW.to_f64()).to_f32()
+}
+
+fn solid(x: f32, y: f32, w: f32, h: f32, radius: f32, ink: bloodkit.Ink) -> bloodkit.Quad {
+    bloodkit.Quad { x, y, w, h, radius, ink, kind: bloodkit.SOLID }
+}
+
+/// `s` cut to about `most` letters at a space.
+fn shorten(s: str, most: u64) -> str {
+    if s.len() <= most { return s.clone() }
+    let at = most
+    let bytes: [u8] = s
+    while at > 0 && bytes[at] != ' ' { at -= 1 }
+    if at == 0 {
+        at = most
+        while !std.text.is_char_boundary(s, at) { at -= 1 }
+    }
+    "${std.text.from_utf8_lossy(bytes[0..at])}\u{2026}"
+}
+
+fn App.draw(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, QueuePlayer, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bloodkit.Broken } {
+    a.quads.clear()
+    if a.loaded {
+        let _ = gpu.write(mut a.quads, shorten(a.shelf.title, ((f.width - 2.0 * LEFT - 180.0) / 14.0).to_u64()), 26.0, true, LEFT, 78.0, INK)?
+        let hours = a.shelf.minutes / 60
+        let length = if hours > 0 { "about $hours h ${a.shelf.minutes % 60} min" } else { "about ${a.shelf.minutes} min" }
+        let by = if a.shelf.author == "" { length } else { "${a.shelf.author}  \u{b7}  $length" }
+        let _ = gpu.write(mut a.quads, by, 13.0, false, LEFT, 102.0, QUIET)?
+        let _ = gpu.write(mut a.quads, if a.begun { "Click a line to jump there." } else { "Reading starts at the marked line. Click another line to start there." }, 12.0, false, LEFT, 134.0, QUIET)?
+        {
+            let name = match a.library.reader { .Fast => "Voice: Fast", .Rich => "Voice: Rich, slower" }
+            if a.fetching is .Some(r) && r != a.library.reader {
+                let _ = gpu.write(mut a.quads, "${if r == .Fast { "Fast" } else { "Rich" }} voice: ${a.library.fetched(r) * 100 / r.bytes()}% downloaded", 12.0, false, f.width - LEFT + 14.0 - 156.0, 108.0, QUIET)?
+            }
+            if button(mut gpu, mut a.quads, f, clicked, name, f.width - LEFT + 14.0 - 170.0, 56.0, 170.0, false)? { a.change_voice() }
+        }
+        let y = LIST_TOP - a.slide
+        let i = a.top
+        let marked = a.line()
+        while i < a.shelf.script.lines.len() && y < f.height - BAR - ROW * 0.5 {
+            // The header has no backing, so a row sliding under it is left out.
+            if y < LIST_TOP - ROW * 0.5 {
+                y += ROW
+                i += 1
+                continue
+            }
+            let hot = f.cursor_y >= y && f.cursor_y < y + ROW && f.cursor_y < f.height - BAR && f.cursor_x >= 0.0 && f.cursor_x <= f.width
+            if hot && clicked && !a.begun {
+                a.shelf.script.first = i
+                a.waiting = .None
+            }
+            if hot && clicked && a.begun && i >= a.shelf.script.first {
+                for k in 0..a.pieces.len() {
+                    if a.pieces[k].line >= i {
+                        a.jump(k)
+                        break
+                    }
+                }
+            }
+            if hot { a.quads.push(solid(LEFT - 14.0, y, f.width - 2.0 * LEFT + 28.0, ROW, 8.0, FAINT)) }
+            if i == marked { a.quads.push(solid(LEFT - 14.0, y + 7.0, 3.0, ROW - 14.0, 1.5, EMBER)) }
+            let heads = a.shelf.script.lines[i].role == .Chapter
+            let fit = ((f.width - 2.0 * LEFT) / 7.0).to_u64()
+            let ink = if i < a.shelf.script.first { QUIET } else { INK }
+            let _ = gpu.write(mut a.quads, shorten(a.shelf.script.line_text(i), fit), 14.0, heads, LEFT, y + 22.0, ink)?
+            y += ROW
+            i += 1
+        }
+        a.draw_bar(mut gpu, f, clicked)?
+        return
+    }
+    let w: f32 = 440.0
+    let h: f32 = 200.0
+    let x = (f.width - w) * 0.5
+    let y = (f.height - h) * 0.5
+    a.quads.push(solid(x, y, w, h, 22.0, if f.pull > 0.0 { bloodkit.Ink { a: 0.30, ..EMBER } } else { FAINT }))
+    centre(mut gpu, mut a.quads, if f.pull > 0.0 { "Let go to open" } else { "Drop a book here" }, 24.0, true, f.width, y + 94.0, INK)?
+    centre(mut gpu, mut a.quads, "EPUB, MOBI, PDF, HTML or text", 13.0, false, f.width, y + 124.0, QUIET)?
+    if a.problem != "" { centre(mut gpu, mut a.quads, a.problem, 13.0, false, f.width, y + h + 36.0, EMBER)? }
+    if a.has_voice { return }
+    a.draw_voice(mut gpu, f, clicked, (f.width - 540.0) * 0.5, y + h + 64.0, 540.0)?
+}
+
+/// A button `w` wide. True when it was clicked.
+fn button(mut gpu: bloodkit.Gpu, mut out: Vec<bloodkit.Quad>, f: bloodkit.Frame, clicked: bool, label: str, x: f32, y: f32, w: f32, strong: bool) -> bool
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText } fails { bloodkit.Broken } {
+    let hot = f.cursor_x >= x && f.cursor_x < x + w && f.cursor_y >= y && f.cursor_y < y + 36.0
+    let fill = if strong { bloodkit.Ink { a: if hot { 1.0 } else { 0.85 }, ..EMBER } } else { bloodkit.Ink { a: if hot { 0.22 } else { 0.10 }, ..INK } }
+    out.push(solid(x, y, w, 36.0, 18.0, fill))
+    let wide = gpu.line(label, 14.0, strong)?.advance / gpu.atlas.scale
+    let _ = gpu.write(mut out, label, 14.0, strong, x + (w - wide) * 0.5, y + 23.0, INK)?
+    hot && clicked
+}
+
+/// The download of the chosen voice, from its offer to its progress, in a strip `w` wide.
+fn App.draw_voice(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool, x: f32, y: f32, w: f32)
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, std.sys.Fs, std.sys.Process } fails { bloodkit.Broken } {
+    let r = a.library.reader
+    let got = a.library.fetched(r)
+    let all = r.bytes()
+    let so_far = "${got / 1000000} of ${all / 1000000} MB"
+    if !(a.fetching is .Some(now) && now == r) {
+        if button(mut gpu, mut a.quads, f, clicked, if got > 0 { "Resume download" } else { "Download the voice" }, x, y, 170.0, true)? { a.fetch() }
+        let said = if a.note != "" { a.note.clone() } else if got > 0 { "$so_far is already here." } else { "${all / 1000000} MB, once. After that everything works offline." }
+        let _ = gpu.write(mut a.quads, said, 13.0, false, x + 188.0, y + 23.0, QUIET)?
+        return
+    }
+    let part = got.to_f32() / all.to_f32()
+    let long = w - 110.0
+    a.quads.push(solid(x + 14.0, y + 24.0, long, 4.0, 2.0, FAINT))
+    a.quads.push(solid(x + 14.0, y + 24.0, long * part, 4.0, 2.0, EMBER))
+    let time = a.clock - a.since
+    let left = if !a.busy(.Voice) {
+        "No connection. It goes on by itself."
+    } else if time > 3.0 && got > a.had {
+        time_left((all - got).to_f32() * time / (got - a.had).to_f32())
+    } else {
+        ""
+    }
+    let _ = gpu.write(mut a.quads, "Downloading the voice: $so_far${if left == "" { "" } else { "  \u{b7}  " }}$left", 13.0, false, x + 14.0, y + 10.0, QUIET)?
+    if button(mut gpu, mut a.quads, f, clicked, "Pause", x + w - 84.0, y, 84.0, false)? {
+        a.stop(.Voice)
+        a.fetching = .None
+    }
+}
+
+fn time_left(seconds: f32) -> str {
+    if seconds < 60.0 { return "less than a minute left" }
+    let m = ((seconds + 59.0) / 60.0).to_u64()
+    if m < 60 { "about $m min left" } else { "about ${m / 60} h ${m % 60} min left" }
+}
+
+fn App.draw_bar(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, QueuePlayer, std.sys.Env, std.sys.Fs, std.sys.Process } fails { bloodkit.Broken } {
+    let top = f.height - BAR
+    a.quads.push(solid(0.0, top, f.width, 1.0, 0.0, FAINT))
+    let row = top + 28.0
+    let wide = f.width - 2.0 * LEFT
+    let left = LEFT - 14.0
+    let said = left + 176.0
+    if !a.has_voice {
+        a.draw_voice(mut gpu, f, clicked, left, row, wide + 28.0)?
+        return
+    }
+    if !a.begun {
+        if button(mut gpu, mut a.quads, f, clicked, "Start listening", left, row, 150.0, true)? {
+            a.begin(0)
+            a.player.set_playing(true)
+        }
+        return
+    }
+    if button(mut gpu, mut a.quads, f, clicked, if a.player.playing { "Pause" } else { "Play" }, left, row, 84.0, true)? {
+        a.note = ""
+        a.player.set_playing(!a.player.playing)
+    }
+    if button(mut gpu, mut a.quads, f, clicked, "\u{2212}15 s", left + 92.0, row, 70.0, false)? { a.skip(-15.0) }
+    let right = f.width - left
+    if button(mut gpu, mut a.quads, f, clicked, "Change start", right - 118.0, row, 118.0, false)? {
+        a.leave()
+        return
+    }
+    let percent = std.text.fmt_f64_fixed(a.piece.to_f64() * 100.0 / std.num.max(a.pieces.len(), 1).to_f64(), 1)
+    let made = a.spoken == a.runs.len()
+    if made {
+        if button(mut gpu, mut a.quads, f, clicked && !a.busy(.Export), "Save M4B", right - 222.0, row, 96.0, false)? { a.export() }
+    }
+    let speed = "${std.text.fmt_f64_fixed(a.player.rate.to_f64(), 2)}\u{d7}"
+    if button(mut gpu, mut a.quads, f, clicked, speed, right - (if made { 298.0 } else { 194.0 }), row, 68.0, false)? {
+        a.speed = (a.speed + 1) % 6
+        a.player.set_rate(SPEEDS[a.speed])
+    }
+    let state = if a.player.waiting() && a.player.playing { "Speaking this part\u{2026}" } else { "$percent% read" }
+    let _ = gpu.write(mut a.quads, state, 13.0, false, said, top + 43.0, INK)?
+    let share = a.spoken * 100 / std.num.max(a.runs.len(), 1)
+    let under = if a.note != "" { a.note.clone() } else if made { "All audio is ready" } else { "$share% of the audio is ready" }
+    let _ = gpu.write(mut a.quads, shorten(under, 40), 12.0, false, said, top + 60.0, QUIET)?
+    // Along the top edge: what is spoken, then how far the reading is.
+    let steps: u64 = 100
+    let from: u64 = 0
+    let n = a.runs.len()
+    while from < steps && n > 0 {
+        if !a.ready[from * n / steps] {
+            from += 1
+            continue
+        }
+        let to = from
+        while to < steps && a.ready[to * n / steps] { to += 1 }
+        a.quads.push(solid(f.width * from.to_f32() / 100.0, top, f.width * (to - from).to_f32() / 100.0, 2.0, 0.0, bloodkit.Ink { a: 0.28, ..INK }))
+        from = to
+    }
+    a.quads.push(solid(0.0, top, f.width * a.piece.to_f32() / std.num.max(a.pieces.len(), 1).to_f32(), 2.0, 0.0, EMBER))
+}
+
+fn centre(mut gpu: bloodkit.Gpu, mut out: Vec<bloodkit.Quad>, s: str, size: f64, strong: bool, width: f32, y: f32, ink: bloodkit.Ink)
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText } fails { bloodkit.Broken } {
+    let w = gpu.line(s, size, strong)?.advance / gpu.atlas.scale
+    let _ = gpu.write(mut out, s, size, strong, (width - w) * 0.5, y, ink)?
+}
+
+/// Opens the window, with `path` already loaded when there is one.
+pub fn show(path: str, limit: Option<u64>) -> u8
+    needs {
+        bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, bloodkit.Drop
+        PdfKit, QueuePlayer, objc.AutoreleasePool, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks
+    } fails { bloodkit.Broken, std.sys.IoError } {
+    objc.with_autorelease_pool() {
+        let gpu = bloodkit.Gpu.open(PAPER)?
+        defer bloodkit.Gpu.close(gpu)
+        let library = Library.open()?
+        let has_voice = library.has_voice()
+        let app = App { shelf: Shelf.empty(), quads: Vec.with_capacity(bloodkit.QUADS), library, player: Player.new(), has_voice }
+        defer App.close(app)
+        if path != "" { app.open(path) }
+        let opened = std.perf.now_ns()
+        let code = bloodkit.run_window(WINDOW, limit, mut gpu) { g, _stats, frame, mouse, _dt =>
+            // Frame time stands still while the window is hidden, and downloads do not.
+            app.clock = (std.perf.now_ns() - opened).to_f32() / 1.0e9
+            app.tick()
+            if g.hidden { return false }
+            let over = g.dragged is .Over
+            if g.dragged is .Dropped { path } { app.open(path) }
+            let clicked = g.touch.clicks > 0 && mouse != .Away
+            if app.begun && g.touch.spaces % 2 == 1 { app.player.set_playing(!app.player.playing) }
+            if g.touch.scroll != 0.0 { app.calm = app.clock + 6.0 }
+            app.scroll(g.touch.scroll, frame.height)
+            app.follow(frame.height)
+            let f = bloodkit.Frame { pull: if over { 1.0 } else { 0.0 }, ..frame }
+            app.draw(mut g, f, clicked) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("bloodbook: $why") }
+            g.draw(f, app.quads) { _encoder, _slot => () }
+        }?
+        code
+    }
+}

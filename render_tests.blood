@@ -1,0 +1,30 @@
+namespace bloodbook
+
+/// Sound for `ms` milliseconds, then as much silence, at 1,000 samples a second.
+fn hum(ms: u64) -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..ms * 2 { out.push(if i < ms { 0.5 } else { 0.0 }) }
+    out
+}
+
+test "a take that is too short for its words is spoken again" {
+    // Ten letters need 400 ms.
+    let asked: Vec<u64> = []
+    let pcm = match (full_take("ten letter", 1000) { seed =>
+        asked.push(seed)
+        .Ok(hum(if seed == 7 { 300 } else { 450 }))
+    }) {
+        .Ok(x) => x
+        .Err(_) => []
+    }
+    assert pcm.len() == 900
+    assert asked.len() == 2
+}
+
+test "the longest take is kept when all are short" {
+    let pcm = match (full_take("ten letter", 1000) { seed => .Ok(hum(if seed == 8 { 300 } else { 100 })) }) {
+        .Ok(x) => x
+        .Err(_) => []
+    }
+    assert pcm.len() == 600
+}

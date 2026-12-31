@@ -1,0 +1,41 @@
+namespace bloodkit
+
+const BLANK: str = "fragment float4 scene_fragment(Full in [[stage_in]], constant Frame &f [[buffer(0)]]) { return float4(0, 0, 0, 1); }"
+
+priv extern service LineReadback {
+    @objc("getBytes:bytesPerRow:fromRegion:mipmapLevel:")
+    fn read(t: Obj, @ptr mut pixels: [u8], row: u64, move from: Region, level: u64)
+}
+
+fn ink(g: Gpu, l: LineBox) -> u64 needs { LineReadback } {
+    let w = l.w.to_u64()
+    let h = l.h.to_u64()
+    let pixels: Vec<u8> = Vec.filled(w * h, 0)
+    LineReadback.read(g.letters, mut pixels, w, Region { x: l.u.to_u64(), y: l.v.to_u64(), width: w, height: h }, 0)
+    let sum: u64 = 0
+    for p in pixels { if p > 128 { sum += 1 } }
+    sum
+}
+
+fn shaped() -> u64 needs { Mac, Metal, CoreText, LineText, LineReadback } fails { Broken } {
+    let g = Gpu.open(BLANK)?
+    defer Gpu.close(g)
+    let good: u64 = 0
+    for s in [
+        "Anna P\u{e1}vlovna", "Za\u{17c}\u{f3}\u{142}\u{107} g\u{119}\u{15b}l\u{105}", "\u{645}\u{631}\u{62d}\u{628}\u{627}"
+        "\u{928}\u{92e}\u{938}\u{94d}\u{924}\u{947}", "\u{65e5}\u{672c}\u{8a9e}", "\u{d55c}\u{ad6d}\u{c5b4}"
+    ] {
+        let a = g.line(s, 14.0, false)?
+        if a.advance > 20.0 && ink(g, a) > 40 && g.line(s, 14.0, false)?.u == a.u { good += 1 }
+    }
+    for i in 0..3000 { let _ = g.line("A long enough line to fill the sheet, number $i of many", 20.0, true)? }
+    if ink(g, g.line("again", 20.0, true)?) > 40 { good += 1 }
+    good
+}
+
+test "lines in many scripts leave ink, are cached and survive a full sheet" {
+    let good = provide { Mac, Metal, CoreText, LineText, LineReadback, objc.Runtime, objc.DarwinAutoreleasePool } {
+        objc.with_autorelease_pool() { shaped() catch { Broken { .. } => 0 } }
+    }
+    assert good == 7
+}

@@ -1,0 +1,147 @@
+/// Reads HTML and XHTML in one pass, without building a tree.
+namespace bloodbook
+
+fn is_space(c: u8) -> bool { c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == 12 }
+
+fn is_name(c: u8) -> bool {
+    (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ':' || c == '-'
+}
+
+fn find_byte(data: [u8], from: u64, c: u8) -> u64 {
+    let i = from
+    while i < data.len() && data[i] != c { i += 1 }
+    i
+}
+
+/// The end of the tag opened at `from`, past quoted attribute values.
+fn tag_end(data: [u8], from: u64) -> u64 {
+    let quote: u8 = 0
+    let i = from
+    while i < data.len() {
+        let c = data[i]
+        if quote != 0 {
+            if c == quote { quote = 0 }
+        } else if c == '"' || c == '\'' {
+            quote = c
+        } else if c == '>' {
+            return i
+        }
+        i += 1
+    }
+    i
+}
+
+fn is_heading(tag: str) -> bool {
+    match tag { "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => true, _ => false }
+}
+
+/// Tags that end a paragraph. Anything else flows inline.
+fn breaks(tag: str) -> bool {
+    match tag {
+        "p" | "div" | "br" | "li" | "ul" | "ol" | "tr" | "table" | "blockquote" | "section" | "article" | "hr" | "pre"
+        | "body" | "dt" | "dd" | "header" | "footer" | "aside" | "figure" | "mbp:pagebreak" => true
+        _ => is_heading(tag)
+    }
+}
+
+/// Tags whose contents are never read aloud.
+fn silent(tag: str) -> bool {
+    match tag { "script" | "style" | "head" | "nav" | "svg" | "math" | "template" | "noscript" => true, _ => false }
+}
+
+/// Tags whose contents are not markup: a `<` in them opens nothing.
+fn is_raw(tag: str) -> bool { tag == "script" || tag == "style" }
+
+/// Where `</tag` starts, at or after `from`. `tag` is lower case.
+fn raw_end(data: [u8], from: u64, tag: str) -> u64 {
+    let name: [u8] = tag
+    let i = find_byte(data, from, '<')
+    while i < data.len() {
+        let to = i + 2 + name.len()
+        if to <= data.len() && data[i + 1] == '/' && std.text.ascii_lower_str(std.text.from_utf8_lossy(data[i + 2..to])) == tag { return i }
+        i = find_byte(data, i + 1, '<')
+    }
+    i
+}
+
+fn push_text(mut book: Book, raw: str, start: u64) {
+    let plain = html.decode_entities(raw)
+    let bytes: [u8] = plain
+    let i: u64 = 0
+    while i < bytes.len() {
+        let c = bytes[i]
+        if is_space(c) {
+            let n = book.text.len()
+            if n > start && book.text.view_of()[n - 1] != ' ' { book.text.push_byte(' ') }
+        } else {
+            book.text.push_byte(c)
+        }
+        i += 1
+    }
+}
+
+/// Appends the readable text of one HTML document.
+pub fn read_markup(mut book: Book, data: [u8]) fails { std.Malformed } {
+    let i: u64 = 0
+    let start = book.text.len()
+    let kind: Kind = .Paragraph
+    let skip = ""
+    let depth: u64 = 0
+    while i < data.len() {
+        let open = find_byte(data, i, '<')
+        if open > i && depth == 0 { push_text(mut book, std.text.from_utf8_slice(data[i..open])?, start) }
+        if open >= data.len() { break }
+        if open + 3 < data.len() && data[open + 1] == '!' && data[open + 2] == '-' && data[open + 3] == '-' {
+            let j = open + 4
+            while j + 2 < data.len() && !(data[j] == '-' && data[j + 1] == '-' && data[j + 2] == '>') { j += 1 }
+            i = std.num.min(j + 3, data.len())
+            continue
+        }
+        let closing = open + 1 < data.len() && data[open + 1] == '/'
+        let from = if closing { open + 2 } else { open + 1 }
+        let to = from
+        while to < data.len() && is_name(data[to]) { to += 1 }
+        let end = tag_end(data, to)
+        i = std.num.min(end + 1, data.len())
+        if to == from { continue }
+        let tag = std.text.ascii_lower_str(std.text.from_utf8_slice(data[from..to])?)
+        let alone = end > open && data[end - 1] == '/'
+        if is_raw(tag) && !closing && !alone {
+            i = raw_end(data, i, tag)
+            continue
+        }
+        // A page may leave out `</head>`: the first tag of the body ends it.
+        if depth > 0 && skip == "head" && breaks(tag) { depth = 0 }
+        if depth > 0 {
+            if tag == skip && !alone { if closing { depth -= 1 } else { depth += 1 } }
+            continue
+        }
+        if silent(tag) {
+            if !closing && !alone {
+                skip = tag.clone()
+                depth = 1
+            }
+            continue
+        }
+        // A title often stands on the line under its number, inside one heading.
+        if tag == "br" && kind == .Heading {
+            let n = book.text.len()
+            while n > start && book.text.byte(n - 1) == ' ' { n -= 1 }
+            if n > start && names_chapter(std.text.lower(std.text.from_utf8_lossy(book.text.view_range(start, n)).trim())) {
+                let stop = std.text.is_ascii_alnum(book.text.byte(n - 1))
+                book.text.truncate(n)
+                book.text.push_bytes(std.bytes.of_str(if stop { ". " } else { " " }))
+            } else {
+                book.close_block(start, kind)
+                start = book.text.len()
+            }
+            continue
+        }
+        if breaks(tag) {
+            book.close_block(start, kind)
+            start = book.text.len()
+            kind = if is_heading(tag) && !closing { .Heading } else { .Paragraph }
+        }
+    }
+    book.close_block(start, kind)
+}

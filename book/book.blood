@@ -1,0 +1,72 @@
+/// A book as ordered blocks over one shared text buffer.
+namespace bloodbook
+
+@derive(Copy, Eq)
+pub enum Kind { Heading, Paragraph }
+
+/// `start..end` is a byte range of `Book.text`.
+@derive(Copy)
+pub struct Block {
+    pub kind: Kind
+    pub start: u64
+    pub end: u64
+}
+
+pub struct Book {
+    pub title: str = ""
+    pub author: str = ""
+    pub language: str = ""
+    pub text: std.bytes.Bytes
+    pub blocks: Vec<Block>
+}
+
+pub fn Book.new(capacity: u64) -> Book {
+    Book { text: std.bytes.Bytes.with_capacity(capacity), blocks: [] }
+}
+
+pub fn Book.block_text(b: Book, i: u64) -> str fails { std.Malformed } {
+    let at = b.blocks[i]
+    let all = b.text.view_of()
+    std.text.from_utf8_slice(all[at.start..at.end])?
+}
+
+/// Ends the open block. Blank blocks are dropped.
+pub fn Book.close_block(mut b: Book, start: u64, kind: Kind) {
+    let end = b.text.len()
+    let all = b.text.view_of()
+    while end > start && all[end - 1] == ' ' { end -= 1 }
+    if end > start { b.blocks.push(Block { kind, start, end }) }
+}
+
+/// Why a file could not become a book, in words the reader can act on.
+pub struct Unreadable { pub why: str }
+
+/// UTF-8 when valid, UTF-16 when marked, and Windows-1252 otherwise.
+pub fn decode_text(data: [u8]) -> str {
+    let n = data.len()
+    if n >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF { return decode_text(data[3..n]) }
+    if n >= 2 && data[0] == 0xFF && data[1] == 0xFE { return decode_utf16(data[2..n], 0) }
+    if n >= 2 && data[0] == 0xFE && data[1] == 0xFF { return decode_utf16(data[2..n], 1) }
+    std.text.from_utf8_slice(data) catch { std.Malformed { .. } => std.text.from_windows_1252(data) }
+}
+
+/// `low` is the offset of the low byte in each pair.
+fn decode_utf16(data: [u8], low: u64) -> str {
+    let out = std.bytes.Bytes.with_capacity(data.len())
+    let high: u32 = 0
+    let i: u64 = 0
+    while i + 1 < data.len() {
+        let unit = data[i + low].to_u32() | (data[i + 1 - low].to_u32() << 8)
+        i += 2
+        if unit >= 0xD800 && unit < 0xDC00 {
+            high = unit
+        } else if unit >= 0xDC00 && unit < 0xE000 {
+            if high != 0 { let _ = out.push_scalar(0x10000 + ((high - 0xD800) << 10) + (unit - 0xDC00)) }
+            high = 0
+        } else {
+            let _ = out.push_scalar(unit)
+            high = 0
+        }
+    }
+    out.into_str_lossy()
+}

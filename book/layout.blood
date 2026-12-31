@@ -1,0 +1,332 @@
+/// Turns printed lines back into paragraphs: drops running headers and page
+/// numbers, joins across lines and pages, and mends words split by a hyphen.
+namespace bloodbook
+
+/// Lines at each end of a page that may be running headers or footers.
+const EDGE: u64 = 2
+/// Lines on a page that shows its margin reliably.
+const FULL: u64 = 12
+const INDENT: f64 = 4.0
+const CENTRED: f64 = 45.0
+const LOOSE: f64 = 1.35
+/// Headings are at least this much larger than the text.
+const BIG: f64 = 1.25
+
+/// Letters only, so a header matches itself on pages with other numbers.
+fn edge_key(line: PrintLine, top: bool) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_byte(if top { 'T' } else { 'B' })
+    let bytes: [u8] = line.text
+    for c in bytes { if !(c >= '0' && c <= '9') && c != ' ' { out.push_byte(c) } }
+    std.bytes.Bytes.into_str_lossy(out)
+}
+
+/// A chapter heading with no number but its own, such as "Chapter 12: Snow", or "".
+fn chapter_key(line: PrintLine) -> str {
+    let low = std.text.lower(line.text.trim())
+    if numbers(low).len() == 1 && names_chapter(low) && !is_number(low) { low } else { "" }
+}
+
+/// A page of the book as a range of lines with its left margin.
+@derive(Copy)
+struct Leaf {
+    start: u64
+    end: u64
+    margin: f64
+}
+
+/// The leftmost edge shared by at least a fifth of the page's lines.
+fn margin(lines: Vec<PrintLine>, start: u64, end: u64) -> f64 {
+    let best: f64 = 1.0e9
+    for i in start..end {
+        let same: u64 = 0
+        for k in start..end { if std.f64.abs(lines[k].x - lines[i].x) < 2.0 { same += 1 } }
+        if same * 5 >= end - start && lines[i].x < best { best = lines[i].x }
+    }
+    best
+}
+
+fn leaves(lines: Vec<PrintLine>) -> Vec<Leaf> {
+    let out: Vec<Leaf> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        let end = i
+        while end < lines.len() && lines[end].page == lines[i].page { end += 1 }
+        out.push(Leaf { start: i, end, margin: 0.0 })
+        i = end
+    }
+    out
+}
+
+/// The usual distance between lines: the most common one, to half a point.
+fn pitch(lines: Vec<PrintLine>) -> f64 {
+    let counts: Vec<u64> = Vec.filled(200, 0)
+    for i in 1..lines.len() {
+        let gap = lines[i - 1].y - lines[i].y
+        if lines[i].page == lines[i - 1].page && gap > 3.0 && gap < 99.0 { counts[(gap * 2.0 + 0.5).to_u64()] += 1 }
+    }
+    let best: u64 = 0
+    for i in 0..counts.len() { if counts[i] > counts[best] { best = i } }
+    if best == 0 { 12.0 } else { best.to_f64() / 2.0 }
+}
+
+/// The usual height of a line's letters: the most common one, to half a point.
+fn letter_size(lines: Vec<PrintLine>) -> f64 {
+    let counts: Vec<u64> = Vec.filled(200, 0)
+    for line in lines { if line.size > 0.0 && line.size < 99.0 { counts[(line.size * 2.0 + 0.5).to_u64()] += 1 } }
+    let best: u64 = 0
+    for i in 0..counts.len() { if counts[i] > counts[best] { best = i } }
+    best.to_f64() / 2.0
+}
+
+/// The length in bytes that a quarter of the lines reach.
+fn long_line(lines: Vec<PrintLine>) -> u64 {
+    let counts: Vec<u64> = Vec.filled(400, 0)
+    for line in lines { counts[std.num.min(line.text.len(), 399)] += 1 }
+    let n = counts.len()
+    let over: u64 = 0
+    while n > 0 && over * 4 < lines.len() {
+        n -= 1
+        over += counts[n]
+    }
+    n
+}
+
+/// Whether line `i` is in larger letters than the text. A line with a drop capital is as tall, but
+/// the next line stands beside the capital. One with a formula is as long as any other, or goes on
+/// from the line before.
+fn is_large(lines: Vec<PrintLine>, i: u64, plain: f64, long: u64) -> bool {
+    let line = lines[i]
+    let text: [u8] = line.text
+    if i + 1 < lines.len() && lines[i + 1].page == line.page && lines[i + 1].y >= line.y { return false }
+    line.size > plain * BIG && text.len() * 10 < long * 9 && !(text.len() > 0 && text[0] >= 'a' && text[0] <= 'z')
+}
+
+/// Every word of the book in small letters. It decides how a split word was spelled.
+fn vocabulary(lines: Vec<PrintLine>) -> Map<str, bool> {
+    let out: Map<str, bool> = Map.with_capacity(32768)
+    let torn = false
+    for line in lines {
+        let low = std.text.lower(line.text)
+        let all: [u8] = low
+        let parts = std.text.split(low, " ")
+        let skip_first = torn
+        torn = hyphen_len(all) > 0
+        for i in 0..parts.len() {
+            // Halves of a split word are not words.
+            if (i == 0 && skip_first) || (i + 1 == parts.len() && torn) { continue }
+            let core = word_core(parts[i])
+            if core.len() > 0 && !out.contains_bytes(core) { out.insert(std.text.from_utf8_lossy(core), true) }
+        }
+    }
+    out
+}
+
+/// `w` without the punctuation around it.
+fn word_core(w: str) -> [u8] {
+    let b: [u8] = w
+    let from: u64 = 0
+    let to = b.len()
+    while from < to && !is_letter_byte(b, from) { from += 1 }
+    while to > from && !is_letter_byte(b, to - 1) { to -= 1 }
+    b[from..to]
+}
+
+/// General punctuation (U+2000 to U+206F) starts with E2 80 or E2 81; other bytes above ASCII are letters here.
+fn is_letter_byte(b: [u8], i: u64) -> bool {
+    let c = b[i]
+    if c < 0x80 { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
+    if c == 0xE2 && i + 1 < b.len() && b[i + 1] <= 0x81 { return false }
+    if i >= 1 && b[i - 1] == 0xE2 && c <= 0x81 { return false }
+    !(i >= 2 && b[i - 2] == 0xE2 && b[i - 1] <= 0x81)
+}
+
+/// Bytes of the hyphen that ends `s`, or 0.
+fn hyphen_len(s: [u8]) -> u64 {
+    let n = s.len()
+    if n > 1 && s[n - 1] == '-' && s[n - 2] != '-' { return 1 }
+    if n > 2 && s[n - 2] == 0xC2 && s[n - 1] == 0xAD { return 2 }
+    if n > 3 && s[n - 3] == 0xE2 && s[n - 2] == 0x80 && s[n - 1] == 0x90 { return 3 }
+    0
+}
+
+/// Whether a word split over two lines keeps its hyphen. The whole word seen
+/// elsewhere in the book settles it, then the hyphenated one, then whether both halves are words.
+fn keeps_hyphen(words: Map<str, bool>, before: [u8], after: str) -> bool {
+    let from = before.len()
+    while from > 0 && before[from - 1] != ' ' { from -= 1 }
+    let head = std.text.lower(std.text.from_utf8_lossy(before[from..before.len()]))
+    let to: u64 = 0
+    let tail: [u8] = after
+    while to < tail.len() && tail[to] != ' ' { to += 1 }
+    let rest = std.text.lower(std.text.from_utf8_lossy(tail[0..to]))
+    if words.contains_bytes(word_core("$head$rest")) { return false }
+    if words.contains_bytes(word_core("$head-$rest")) { return true }
+    // "rosy-" and "faced" are words, "pret-" and "ty" are not.
+    let left = word_core(head)
+    let right = word_core(rest)
+    left.len() > 2 && right.len() > 2 && words.contains_bytes(left) && words.contains_bytes(right)
+}
+
+/// An em dash joins the words on either side of it without spaces.
+fn ends_with_dash(s: [u8]) -> bool {
+    let n = s.len()
+    n > 3 && s[n - 3] == 0xE2 && s[n - 2] == 0x80 && s[n - 1] == 0x94 && s[n - 4] != ' '
+}
+
+fn ends_sentence(s: [u8]) -> bool {
+    let n = s.len()
+    // Closing quotes follow the full stop.
+    while n >= 3 && s[n - 3] == 0xE2 && s[n - 2] == 0x80 && (s[n - 1] == 0x9D || s[n - 1] == 0x99) { n -= 3 }
+    while n > 0 && (s[n - 1] == '"' || s[n - 1] == '\'' || s[n - 1] == ')') { n -= 1 }
+    n > 0 && (s[n - 1] == '.' || s[n - 1] == '!' || s[n - 1] == '?' || s[n - 1] == ':')
+}
+
+/// The lines left once running headers, footers and page numbers are gone.
+fn drop_edges(move lines: Vec<PrintLine>) -> Vec<PrintLine> {
+    let pages = leaves(lines)
+    let seen: Map<str, u64> = Map.new()
+    let keys: Map<u64, str> = Map.new()
+    // The last page that showed each chapter heading.
+    let shown: Map<str, u64> = Map.new()
+    let latest = ""
+    let fresh: Map<u64, bool> = Map.new()
+    for p in pages {
+        for i in p.start..p.end {
+            let top = i < p.start + EDGE
+            let edge = top || i + EDGE >= p.end
+            let chapter = chapter_key(lines[i])
+            if chapter != "" {
+                // Repeated on the next page or two, it is a running header after the first. One at the top
+                // repeats the latest heading; any other was only listed in the contents.
+                let page = lines[i].page
+                if shown.lookup_str(chapter) is .Some(before) && page <= before + 2 && (!top || chapter == latest) { } else if edge { fresh.insert(i, true) }
+                latest = chapter.clone()
+                shown.insert(chapter, page)
+            }
+            if !edge { continue }
+            let key = edge_key(lines[i], top)
+            let n = seen.lookup_str(key) ?? 0
+            seen.insert(key.clone(), n + 1)
+            keys.insert(i, key)
+        }
+    }
+    let few = std.num.max(pages.len() / 50, 3)
+    let out: Vec<PrintLine> = Vec.with_capacity(lines.len())
+    let i: u64 = 0
+    for line in move lines {
+        let running = if fresh.contains(i) { false } else if keys.lookup(i) is .Some(key) {
+            // A bare number is a page number only when most pages carry one.
+            let n = seen.lookup_str(key) ?? 0
+            if key.len() == 1 { n * 2 > pages.len() } else { n >= few }
+        } else { false }
+        if !running { out.push(line) }
+        i += 1
+    }
+    out
+}
+
+pub fn lay_out(move printed: Vec<PrintLine>) -> Book {
+    let lines = drop_edges(printed)
+    let words = vocabulary(lines)
+    let usual = pitch(lines)
+    let plain = letter_size(lines)
+    let long = long_line(lines)
+    let pages = leaves(lines)
+    let indents: u64 = 0
+    // A nearly empty page takes the margin of the last full one on its side of the spread.
+    let sides: Vec<f64> = [0.0, 0.0]
+    for p in mut pages {
+        let side = lines[p.start].page % 2
+        p.margin = if p.end - p.start >= FULL || sides[side] == 0.0 { margin(lines, p.start, p.end) } else { sides[side] }
+        if p.end - p.start >= FULL { sides[side] = p.margin }
+        for i in p.start..p.end {
+            let in_by = lines[i].x - p.margin
+            if in_by > INDENT && in_by < CENTRED { indents += 1 }
+        }
+    }
+    let indented = indents * 20 > lines.len()
+
+    let book = Book.new(lines.len() * 72)
+    let start: u64 = 0
+    let was_centred = false
+    let kind: Kind = .Paragraph
+    let was_size: f64 = 0.0
+    let after_stars = false
+    for p in pages {
+        for i in p.start..p.end {
+            let in_by = lines[i].x - p.margin
+            let centred = in_by >= CENTRED
+            let all: [u8] = lines[i].text
+            let text = if i == p.start || i + 1 == p.end { all[clipped(all)..all.len()] } else { all }
+            if text.len() == 0 { continue }
+            // Three stars open and close the notices around a Project Gutenberg text.
+            let stars = text.starts_with(std.bytes.of_str("***"))
+            let fresh = if i == p.start {
+                (in_by > INDENT || (!indented && ends_sentence(trim_end(book.text.view_range(start, book.text.len())))))
+            } else {
+                (in_by > INDENT && !centred) || lines[i - 1].y - lines[i].y > usual * LOOSE
+            }
+            // Beside a drop capital, or in a list that hangs from its first line, an indent starts nothing.
+            if fresh && i > p.start && lines[i - 1].y - lines[i].y < usual * LOOSE {
+                let beside = lines[i].y >= lines[i - 1].y && lines[i].y < lines[i - 1].y + lines[i - 1].size
+                let goes_on = text[0] >= 'a' && text[0] <= 'z' && !ends_sentence(trim_end(book.text.view_range(start, book.text.len())))
+                if beside || goes_on { fresh = false }
+            }
+            // Letters larger than the text's are a heading, one block for each size.
+            let big = is_large(lines, i, plain, long)
+            let apart = i == p.start || lines[i - 1].y - lines[i].y > lines[i].size * 2.0
+            let resized = big != (kind == .Heading) || (big && (apart || std.f64.abs(lines[i].size - was_size) > 1.0))
+            was_size = lines[i].size
+            if resized || stars || after_stars || (!big && word_core(lines[i].text).len() > 0 && (fresh || centred != was_centred)) {
+                book.close_block(start, kind)
+                start = book.text.len()
+            }
+            kind = if big { .Heading } else { .Paragraph }
+            was_centred = centred
+            after_stars = text.ends_with(std.bytes.of_str("***"))
+            let end = book.text.len()
+            if end > start {
+                let tight = text.starts_with(std.bytes.of_str("\u{2014}")) || text.starts_with(std.bytes.of_str("\u{201D}"))
+                if tight || ends_with_dash(book.text.view_range(start, end - 1)) { book.text.truncate(end - 1) }
+                let end = book.text.len()
+                let joined = end == start || book.text.byte(end - 1) != ' '
+                let mark = if joined { 0 } else { hyphen_len(book.text.view_range(start, end - 1)) }
+                let c = text[0]
+                if mark > 0 && ((c >= 'a' && c <= 'z') || c >= 0xC3) {
+                    let keep = keeps_hyphen(words, book.text.view_range(start, end - 1 - mark), lines[i].text)
+                    book.text.truncate(end - 1 - mark)
+                    if keep { book.text.push_byte('-') }
+                } else if mark > 0 && c >= 'A' && c <= 'Z' {
+                    book.text.truncate(end - 1)
+                }
+            }
+            book.text.push_bytes(text)
+            book.text.push_byte(' ')
+        }
+    }
+    book.close_block(start, kind)
+    book
+}
+
+/// Bytes of loose letter tails that start a line. When a page cuts through a
+/// line, PDFKit reads the tails left on the other page as single letters.
+fn clipped(s: [u8]) -> u64 {
+    let i: u64 = 0
+    while i < s.len() {
+        let end = i
+        while end < s.len() && s[end] != ' ' {
+            let c = s[end]
+            if c != 'g' && c != 'j' && c != 'p' && c != 'q' && c != 'y' { return i }
+            end += 1
+        }
+        i = std.num.min(end + 1, s.len())
+    }
+    i
+}
+
+fn trim_end(s: [u8]) -> [u8] {
+    let n = s.len()
+    while n > 0 && s[n - 1] == ' ' { n -= 1 }
+    s[0..n]
+}

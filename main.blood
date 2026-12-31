@@ -1,0 +1,131 @@
+/// `bloodbook [FILE]` opens the window, and `--seconds N [FILE]` closes it after N seconds.
+/// `--read FILE` prints the script with # before headings and - before skipped lines, `--render FILE COUNT` speaks its first COUNT files of audio,
+/// and `--export FILE LINE M4B` joins the finished audio of a book that starts at LINE.
+/// Both take the id of a voice at the end; without one they use the fast voice.
+namespace bloodbook
+
+pub fn main() -> u8 {
+    provide {
+        bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, bloodkit.Drop
+        PdfKit, Speech, Studio, AudioFile, QueuePlayer, objc.Runtime, objc.DarwinAutoreleasePool, std.sys.Host, std.tasks.PoolTasks
+    } {
+        run() catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("bloodbook: could not read the file")
+                1
+            }
+            bloodkit.Broken { why } => {
+                std.sys.Stdio.eprintln("bloodbook: $why")
+                1
+            }
+            Unreadable { why } => {
+                std.sys.Stdio.eprintln("bloodbook: $why")
+                1
+            }
+            Mute { why } => {
+                std.sys.Stdio.eprintln("bloodbook: $why")
+                1
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("bloodbook: the book has broken text")
+                1
+            }
+        }
+    }
+}
+
+fn run() -> u8
+    needs {
+        bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, bloodkit.Drop
+        PdfKit, Speech, Studio, AudioFile, QueuePlayer, objc.AutoreleasePool, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks
+    } fails { bloodkit.Broken, std.sys.IoError, Unreadable, std.Malformed, Mute } {
+    let args = std.os.args()
+    if args.len() == 2 && args[0] == "--read" { return print_script(args[1])? }
+    if args.len() == 6 && args[0] == "--speak" {
+        return speak_book(Reader.of(args[5]), args[1], whole(args[2])?, whole(args[3])?, std.u64.MAX, whole(args[4])?)?
+    }
+    if (args.len() == 3 || args.len() == 4) && args[0] == "--render" { return speak_book(Reader.of(args.get(3) ?? ""), args[1], std.u64.MAX, 0, whole(args[2])?, 0)? }
+    if (args.len() == 4 || args.len() == 5) && args[0] == "--export" { return export_book(Reader.of(args.get(4) ?? ""), args[1], whole(args[2])?, args[3])? }
+    if args.len() >= 2 && args[0] == "--seconds" {
+        let n = std.num.parse_u64(args[1]) catch { _ => fail bloodkit.Broken { why: "--seconds takes a whole number" } }
+        return show(if args.len() > 2 { args[2] } else { "" }, .Some(n))?
+    }
+    show(if args.len() > 0 { args[0] } else { "" }, .None)?
+}
+
+fn whole(s: str) -> u64 fails { bloodkit.Broken } {
+    std.num.parse_u64(s) catch { _ => fail bloodkit.Broken { why: "$s is not a whole number" } }
+}
+
+fn print_script(path: str) -> u8 needs { PdfKit, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed } {
+    let data = std.sys.Fs.read(path)?
+    let began = std.perf.now_ns()
+    let book = open_book(path, data)?
+    let read = std.perf.now_ns()
+    let script = clean(book)
+    let done = std.perf.now_ns()
+    let pieces = cut(script)
+    let cut_at = std.perf.now_ns()
+    let longest: u64 = 0
+    let spoken: u64 = 0
+    for p in pieces {
+        longest = std.num.max(longest, p.end - p.start)
+        spoken += p.end - p.start
+    }
+    std.sys.Stdio.eprintln("${pieces.len()} pieces, longest $longest bytes, $spoken in all, cut in ${(cut_at - done) / 1000} us")
+    let chapters: u64 = 0
+    for line in script.lines { if line.role == .Chapter { chapters += 1 } }
+    std.sys.Stdio.eprintln("${book.title} | ${book.author} | ${book.language}")
+    std.sys.Stdio.eprintln("read ${(read - began) / 1000} us, clean ${(done - read) / 1000} us")
+    std.sys.Stdio.eprintln("${script.lines.len()} lines, $chapters headings, starts at line ${script.first}")
+    for i in 0..script.lines.len() { std.sys.Stdio.write_out("${if i < script.first { "- " } else { "" }}${if script.lines[i].role == .Chapter { "# " } else { "" }}${script.line_text(i)}\n")? }
+    0
+}
+
+struct Work {
+    book: Book
+    script: Script
+    pieces: Vec<Piece>
+    runs: Vec<Run>
+}
+
+fn plan(reader: Reader, path: str, first: u64) -> Work needs { PdfKit, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed } {
+    let book = open_book(path, std.sys.Fs.read(path)?)?
+    let script = clean(book)
+    if first < script.lines.len() { script.first = first }
+    let pieces = cut(script)
+    let runs = runs_of(script, pieces, reader.recipe())
+    Work { book, script, pieces, runs }
+}
+
+/// The window's helper: speaks everything from run `from` on, then what comes before it.
+fn speak_book(reader: Reader, path: str, first: u64, from: u64, most: u64, parent: u64) -> u8
+    needs { PdfKit, Speech, Studio, AudioFile, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed, Mute } {
+    let library = Library.open()?
+    library.reader = reader
+    let w = plan(reader, path, first)?
+    let order: Vec<Run> = []
+    let n = w.runs.len()
+    for i in 0..std.num.min(n, most) {
+        let r = w.runs[(from + i) % n]
+        order.push(Run { first: r.first, end: r.end, key: r.key.clone() })
+    }
+    let began = std.perf.now_ns()
+    let seconds = render(parent, reader, library.voice(), w.script, w.pieces, order, library.audio())?
+    let ms = (std.perf.now_ns() - began) / 1000000
+    if parent == 0 { std.sys.Stdio.eprintln("${order.len()} of $n files, ${seconds.to_u64()} s of new audio in $ms ms") }
+    0
+}
+
+fn export_book(reader: Reader, path: str, first: u64, to: str) -> u8
+    needs { PdfKit, std.sys.Env, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed, Mute } {
+    let library = Library.open()?
+    library.reader = reader
+    let w = plan(reader, path, first)?
+    let title = if w.book.title == "" { file_title(path) } else { w.book.title.clone() }
+    export_m4b(reader, title, w.book.author, w.script, w.pieces, w.runs, library.audio(), to) catch {
+        Unfinished { missing } => fail Mute { why: "$missing parts of the book are still being spoken." }
+        _ => ?
+    }
+    0
+}

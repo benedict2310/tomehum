@@ -1,0 +1,51 @@
+/// Reads plain text, joining hard-wrapped lines into paragraphs.
+namespace bloodbook
+
+/// Files with almost no blank lines put one paragraph on each line.
+const FEW_BLANKS: u64 = 50
+
+fn line_end(data: [u8], from: u64) -> u64 { find_byte(data, from, '\n') }
+
+fn is_blank(data: [u8], from: u64, to: u64) -> bool {
+    for i in from..to { if !is_space(data[i]) { return false } }
+    true
+}
+
+fn wrapped(data: [u8]) -> bool {
+    let lines: u64 = 0
+    let blanks: u64 = 0
+    let i: u64 = 0
+    while i < data.len() {
+        let end = line_end(data, i)
+        lines += 1
+        if is_blank(data, i, end) { blanks += 1 }
+        i = end + 1
+    }
+    blanks * FEW_BLANKS >= lines
+}
+
+pub fn read_plain(data: [u8]) -> Book {
+    let book = Book.new(data.len())
+    let joins = wrapped(data)
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < data.len() {
+        let end = line_end(data, i)
+        if is_blank(data, i, end) || !joins {
+            book.close_block(start, .Paragraph)
+            start = book.text.len()
+        }
+        for k in i..end {
+            let c = data[k]
+            if !is_space(c) {
+                book.text.push_byte(c)
+            } else if book.text.len() > start && book.text.byte(book.text.len() - 1) != ' ' {
+                book.text.push_byte(' ')
+            }
+        }
+        if book.text.len() > start && book.text.byte(book.text.len() - 1) != ' ' { book.text.push_byte(' ') }
+        i = end + 1
+    }
+    book.close_block(start, .Paragraph)
+    book
+}

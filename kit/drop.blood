@@ -1,0 +1,79 @@
+/// File drops. A window subclass made at run time answers AppKit's dragging
+/// messages and leaves the path on the window for the event loop to collect.
+namespace bloodkit
+
+const DROP_COPY: u64 = 1
+const RETAIN: u64 = 1
+
+pub extern service Drop {
+    @objc_class("NSArray") fn array_class() -> objc.ObjcClass
+    @objc_class("NSURL") fn url_class() -> objc.ObjcClass
+    @c_symbol("bk_drag_enter") fn enter() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> u64>
+    @c_symbol("bk_drag_exit") fn exit() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> ()>
+    @c_symbol("bk_drag_drop") fn perform() -> std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> bool>
+    fn subclass(base: objc.ObjcClass, name: std.ffi.CStr, bytes: u64) -> objc.ObjcClass = "objc_allocateClassPair"
+    fn register(cls: objc.ObjcClass) = "objc_registerClassPair"
+    fn add_enter(cls: objc.ObjcClass, sel: objc.ObjcSel, imp: std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> u64>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_exit(cls: objc.ObjcClass, sel: objc.ObjcSel, imp: std.ffi.CFn<fn(Obj, objc.ObjcSel, Option<Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn add_perform(cls: objc.ObjcClass, sel: objc.ObjcSel, imp: std.ffi.CFn<fn(Obj, objc.ObjcSel, Obj) -> bool>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn attach(o: Obj, key: objc.ObjcSel, value: Option<Obj>, policy: u64) = "objc_setAssociatedObject"
+    fn read(o: Obj, key: objc.ObjcSel) -> Option<Obj> = "objc_getAssociatedObject"
+    @objc("arrayWithObject:") fn array(c: objc.ObjcClass, o: Obj) -> Obj
+    @objc("registerForDraggedTypes:") fn accept(w: Obj, types: Obj)
+    @objc("draggingPasteboard") fn board(sender: Obj) -> Obj
+    @objc("stringForType:") fn string_for(board: Obj, kind: Obj) -> Option<Obj>
+    @objc("URLWithString:") fn url(c: objc.ObjcClass, s: Obj) -> Option<Obj>
+    @objc("path") fn path(url: Obj) -> Option<Obj>
+}
+
+/// What a drag is doing this frame.
+pub enum Dragged { No, Over, Dropped { path: str } }
+
+fn file_type() -> Obj needs { Mac } { Mac.string(Mac.string_class(), c"public.file-url") }
+
+@export("bk_drag_enter")
+pub fn drag_enter(window: Obj, _cmd: objc.ObjcSel, sender: Obj) -> u64 {
+    provide { Mac, Drop } {
+        if Drop.string_for(Drop.board(sender), file_type()) is .None { return 0 }
+        Drop.attach(window, Mac.selector(c"bkOver"), .Some(window), 0)
+        DROP_COPY
+    }
+}
+
+@export("bk_drag_exit")
+pub fn drag_exit(window: Obj, _cmd: objc.ObjcSel, _sender: Option<Obj>) {
+    provide { Mac, Drop } { Drop.attach(window, Mac.selector(c"bkOver"), .None, 0) }
+}
+
+@export("bk_drag_drop")
+pub fn drag_drop(window: Obj, _cmd: objc.ObjcSel, sender: Obj) -> bool {
+    provide { Mac, Drop } {
+        Drop.attach(window, Mac.selector(c"bkOver"), .None, 0)
+        let .Some(s) = Drop.string_for(Drop.board(sender), file_type()) else { return false }
+        let .Some(url) = Drop.url(Drop.url_class(), s) else { return false }
+        let .Some(path) = Drop.path(url) else { return false }
+        Drop.attach(window, Mac.selector(c"bkPath"), .Some(path), RETAIN)
+        true
+    }
+}
+
+/// An `NSWindow` subclass that takes drops. Call it once.
+fn drop_window_class() -> objc.ObjcClass needs { Mac, Drop } {
+    let cls = Drop.subclass(Mac.window_class(), c"BloodKitWindow", 0)
+    assert Drop.add_enter(cls, Mac.selector(c"draggingEntered:"), Drop.enter(), c"Q@:@")
+    assert Drop.add_exit(cls, Mac.selector(c"draggingExited:"), Drop.exit(), c"v@:@")
+    assert Drop.add_perform(cls, Mac.selector(c"performDragOperation:"), Drop.perform(), c"B@:@")
+    Drop.register(cls)
+    cls
+}
+
+/// Takes the drop since the last call, if any.
+fn take_drop(window: Obj) -> Dragged needs { Mac, Drop } {
+    let key = Mac.selector(c"bkPath")
+    if Drop.read(window, key) is .Some(s) {
+        let path = Mac.utf8(s).to_str() ?? ""
+        Drop.attach(window, key, .None, RETAIN)
+        return .Dropped { path }
+    }
+    if Drop.read(window, Mac.selector(c"bkOver")) is .Some(_) { .Over } else { .No }
+}

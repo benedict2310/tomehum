@@ -1,0 +1,94 @@
+namespace bloodbook
+
+fn at(page: u64, x: f64, y: f64, text: str) -> PrintLine { PrintLine { page, x, y, text: text.clone() } }
+
+fn told(book: Book) -> str fails { std.Malformed } {
+    let out: Vec<str> = []
+    for i in 0..book.blocks.len() { out.push(book.block_text(i)?) }
+    std.text.join(out, "|")
+}
+
+test "headers and page numbers go, and paragraphs join across pages" {
+    let lines: Vec<PrintLine> = []
+    let names = ["one", "two", "three", "four", "five", "six"]
+    for p in 0..6 {
+        lines.push(at(p, 200.0, 580.0, "WAR AND PEACE"))
+        lines.push(at(p, 50.0, 540.0, "went on ${names[p]} and"))
+        lines.push(at(p, 50.0, 528.0, "stopped ${names[p]}."))
+        lines.push(at(p, 64.0, 516.0, "Then ${names[p]} it"))
+        lines.push(at(p, 170.0, 20.0, "${p + 11}"))
+    }
+    let s = told(lay_out(lines))?
+    assert s.starts_with("went on one and stopped one.|Then one it went on two and stopped two.|Then two it")
+    assert !s.contains("WAR")
+    assert !s.contains("12")
+}
+
+test "split words are mended and real hyphens stay" {
+    let s = told(lay_out([
+        at(0, 50.0, 540.0, "An argumenta\u{2010}"), at(0, 50.0, 528.0, "tive aide-de-camp and an aide-")
+        at(0, 50.0, 516.0, "de-camp who had pret-"), at(0, 50.0, 504.0, "ty cheeks, said Orlov-"), at(0, 50.0, 492.0, "Denisov.")
+    ]))?
+    assert s == "An argumentative aide-de-camp and an aide-de-camp who had pretty cheeks, said Orlov-Denisov."
+}
+
+test "wide gaps and centred headings split blocks" {
+    let s = told(lay_out([
+        at(0, 160.0, 560.0, "CHAPTER II"), at(0, 50.0, 530.0, "First part"), at(0, 50.0, 518.0, "ends here.")
+        at(0, 50.0, 494.0, "Second part"), at(0, 50.0, 482.0, "ends too.")
+    ]))?
+    assert s == "CHAPTER II|First part ends here.|Second part ends too."
+}
+
+test "numbered chapters at page tops stay, once each" {
+    let lines: Vec<PrintLine> = []
+    let names = ["one", "two", "three", "four", "five", "six", "seven", "eight"]
+    for p in 0..8 {
+        lines.push(at(p, 50.0, 580.0, "Chapter ${p / 2 + 1}"))
+        for k in 0..4 { lines.push(at(p, 50.0, 540.0 - k.to_f64() * 12.0, "went ${names[p]} ${names[k]}.")) }
+    }
+    let s = told(lay_out(lines))?
+    for n in 1..5 { assert std.text.split(s, "Chapter $n").len() == 2 }
+}
+
+test "a chapter that starts mid-page is not repeated by its running header" {
+    let lines: Vec<PrintLine> = []
+    let names = ["one", "two", "three", "four", "five", "six", "seven", "eight"]
+    for p in 0..8 {
+        if p % 4 > 0 { lines.push(at(p, 50.0, 580.0, "Chapter ${p / 4 + 1}")) }
+        for k in 0..6 {
+            let mid = p % 4 == 0 && k == 3
+            lines.push(at(p, 50.0, 540.0 - k.to_f64() * 12.0, if mid { "Chapter ${p / 4 + 1}" } else { "went ${names[p]} ${names[k]}." }))
+        }
+    }
+    let s = told(lay_out(lines))?
+    for n in 1..3 { assert std.text.split(s, "Chapter $n").len() == 2 }
+}
+
+test "a contents page does not hide the chapters after it" {
+    let lines: Vec<PrintLine> = []
+    let names = ["one", "two", "three", "four", "five", "six", "seven", "eight"]
+    for k in 0..12 { lines.push(at(0, 50.0, 580.0 - k.to_f64() * 12.0, if k >= 3 && k < 9 { "Chapter ${k - 2}" } else { "list ${names[k % 8]}." })) }
+    for p in 1..7 {
+        lines.push(at(p, 50.0, 580.0, "Chapter $p"))
+        for k in 0..6 { lines.push(at(p, 50.0, 540.0 - k.to_f64() * 12.0, "went ${names[p]} ${names[k]}.")) }
+    }
+    let s = told(lay_out(lines))?
+    for n in 1..7 { assert std.text.split(s, "Chapter $n").len() == 3 }
+}
+
+test "large letters make a heading, but a drop capital does not" {
+    let rows: Vec<(f64, f64, str)> = [
+        (580.0, 25.0, "The Fair")
+        (540.0, 36.0, "On a grey morning in the spring of that")
+        (547.0, 10.0, "year he walked down to the harbour, where")
+        (535.0, 10.0, "the boats lay drawn up in a row on the")
+        (523.0, 10.0, "stones and nobody was about but a dog.")
+    ]
+    let lines: Vec<PrintLine> = []
+    for r in rows { lines.push(PrintLine { page: 0, x: 50.0, y: r.0, size: r.1, text: r.2.clone() }) }
+    let b = lay_out(lines)
+    assert b.blocks.len() == 2
+    assert b.blocks[0].kind == .Heading
+    assert b.block_text(1)?.starts_with("On a grey morning in the spring of that year")
+}

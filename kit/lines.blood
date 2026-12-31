@@ -1,0 +1,120 @@
+/// Whole lines in any script. CoreText shapes a line once, with font fallback,
+/// and later frames reuse its picture from the letter sheet.
+namespace bloodkit
+
+/// Rows of the sheet below this hold lines. `Atlas` keeps its letters above it.
+pub const LINES_TOP: u64 = 1024
+const PAD: f64 = 4.0
+
+pub extern service LineText {
+    @objc_class("NSMutableDictionary") fn dictionary() -> objc.ObjcClass
+    @objc_class("NSNumber") fn number_class() -> objc.ObjcClass
+    @objc("numberWithBool:") fn yes(c: objc.ObjcClass, v: bool) -> Obj
+    @objc("setObject:forKey:") fn put(d: Obj, value: Obj, key: Obj)
+    fn attributed(alloc: Option<Obj>, s: Obj, attributes: Obj) -> Obj = "CFAttributedStringCreate"
+    fn line(s: Obj) -> Obj = "CTLineCreateWithAttributedString"
+    fn bounds(line: Obj, mut ascent: f64, mut descent: f64, mut leading: f64) -> f64 = "CTLineGetTypographicBounds"
+    fn draw_line(line: Obj, onto: Obj) = "CTLineDraw"
+    fn move_to(context: Obj, x: f64, y: f64) = "CGContextSetTextPosition"
+}
+
+/// A line's place on the sheet in pixels. `ascent` is from its top to its baseline.
+@derive(Copy)
+pub struct LineBox {
+    pub u: f32
+    pub v: f32
+    pub w: f32
+    pub h: f32
+    pub ascent: f32
+    pub advance: f32
+}
+
+pub struct Lines {
+    slots: Map<str, LineBox>
+    scale: f64 = 0.0
+    x: u64 = 0
+    y: u64 = LINES_TOP
+    row: u64 = 0
+}
+
+pub fn Lines.new() -> Lines { Lines { slots: Map.new() } }
+
+fn Lines.clear(mut c: Lines, scale: f64) {
+    c.slots.clear()
+    c.scale = scale
+    c.x = 0
+    c.y = LINES_TOP
+    c.row = 0
+}
+
+/// Shapes `s` at `size` points, or finds it from an earlier frame.
+pub fn Gpu.line(mut g: Gpu, s: str, size: f64, strong: bool) -> LineBox needs { Mac, Metal, CoreText, LineText } fails { Broken } {
+    let scale = g.atlas.scale.to_f64()
+    if g.lines.scale != scale { g.lines.clear(scale) }
+    let key = "$strong $size $s"
+    if g.lines.slots.lookup_str(key) is .Some(slot) { return slot }
+
+    let kind: u32 = if strong { 3 } else { 2 }
+    let .Some(font) = CoreText.system_font(kind, size * scale, .None) else { fail Broken { why: "no system font" } }
+    defer CoreText.drop(font)
+    let look = Mac.make(LineText.dictionary())
+    defer Mac.release(look)
+    LineText.put(look, font, text("NSFont")?)
+    LineText.put(look, LineText.yes(LineText.number_class(), true), text("CTForegroundColorFromContext")?)
+    let styled = LineText.attributed(.None, text(s)?, look)
+    defer CoreText.drop(styled)
+    let line = LineText.line(styled)
+    defer CoreText.drop(line)
+
+    let ascent: f64 = 0.0
+    let descent: f64 = 0.0
+    let leading: f64 = 0.0
+    let advance = LineText.bounds(line, mut ascent, mut descent, mut leading)
+    let up = std.f64.ceil(ascent) + PAD
+    let w = std.num.min((std.f64.ceil(advance) + 2.0 * PAD).to_u64(), SHEET)
+    let h = (up + std.f64.ceil(descent) + PAD).to_u64()
+    if g.lines.x + w > SHEET {
+        g.lines.x = 0
+        g.lines.y += g.lines.row
+        g.lines.row = 0
+    }
+    if g.lines.y + h > SHEET {
+        // Frames in flight still read the sheet.
+        g.finish_all()
+        g.lines.clear(scale)
+    }
+
+    let gray = CoreText.gray()
+    defer CoreText.drop(gray)
+    let .Some(page) = CoreText.bitmap(.None, w, h, 8, w, gray, 0) else { fail Broken { why: "no room to draw a line" } }
+    defer CoreText.drop(page)
+    CoreText.set_gray(page, 1.0, 1.0)
+    LineText.move_to(page, PAD, h.to_f64() - up)
+    LineText.draw_line(line, page)
+    Metal.write_texture(g.letters, Region { x: g.lines.x, y: g.lines.y, width: w, height: h }, 0, CoreText.pixels(page), w)
+
+    let slot = LineBox {
+        u: g.lines.x.to_f32(), v: g.lines.y.to_f32(), w: w.to_f32(), h: h.to_f32()
+        ascent: up.to_f32(), advance: advance.to_f32()
+    }
+    g.lines.x += w
+    g.lines.row = std.num.max(g.lines.row, h)
+    g.lines.slots.insert(key, slot)
+    slot
+}
+
+/// Places a line with its baseline at `y`, on whole pixels, and gives its width in points.
+pub fn Gpu.write(mut g: Gpu, mut quads: Vec<Quad>, s: str, size: f64, strong: bool, x: f32, y: f32, ink: Ink) -> f32
+    needs { Mac, Metal, CoreText, LineText } fails { Broken } {
+    if s == "" { return 0.0 }
+    let l = g.line(s, size, strong)?
+    let k = g.atlas.scale
+    quads.push(Quad {
+        x: (std.f32.floor(x * k + 0.5) - PAD.to_f32()) / k, y: (std.f32.floor(y * k + 0.5) - l.ascent) / k
+        w: l.w / k, h: l.h / k
+        u: l.u, v: l.v, across: l.w, down: l.h
+        ink
+        kind: LETTER
+    })
+    l.advance / k
+}

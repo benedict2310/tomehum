@@ -1,0 +1,37 @@
+namespace bloodbook
+
+test "blocks, entities, comments and hidden tags" {
+    let b = Book.new(64)
+    read_markup(mut b, std.bytes.of_str("<head><title>x</title></head><h1>Part&nbsp;I</h1><!-- <p>no</p> --><p class='a>b'>Eh <i>bien</i>,\n  mon&#160;prince &amp; caf\u{e9}.</p><style>p{}</style><p> </p><p>Two"))?
+    assert b.blocks.len() == 3
+    assert b.blocks[0].kind == .Heading
+    assert b.block_text(1)?.starts_with("Eh bien, mon")
+    assert b.block_text(1)?.ends_with("& caf\u{e9}.")
+    assert b.block_text(2)? == "Two"
+}
+
+test "unclosed markup ends cleanly" {
+    for s in ["<", "<p", "<p a='", "<!-- x", "</", "a<", "<script>x"] {
+        let b = Book.new(8)
+        read_markup(mut b, std.bytes.of_str(s))?
+        assert b.blocks.len() <= 1
+    }
+}
+
+test "a comparison in a script opens no tag" {
+    for s in ["<script>if (a<b) { c = '<p>' }</SCRIPT><p>Text", "<head><script>a<b</script></head><p>Text", "<style>a<b</style><p>Text"] {
+        let b = Book.new(64)
+        read_markup(mut b, std.bytes.of_str(s))?
+        assert b.blocks.len() == 1
+        assert b.block_text(0)? == "Text"
+    }
+}
+
+test "a head without an end stops at the body" {
+    for s in ["<head><title>x</title><body><p>Text</p>", "<head><meta charset=utf-8><title>x</title><p>Text"] {
+        let b = Book.new(64)
+        read_markup(mut b, std.bytes.of_str(s))?
+        assert b.blocks.len() == 1
+        assert b.block_text(0)? == "Text"
+    }
+}

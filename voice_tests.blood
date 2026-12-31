@@ -1,0 +1,15 @@
+namespace bloodbook
+
+/// Needs a model in `vendor/voices/en`; `check.sh` fetches it.
+test "the voice speaks a sentence at a natural pace" {
+    provide { Speech } {
+        let v = Voice.open("vendor/voices/en", "en")?
+        defer Voice.close(v)
+        let pcm = v.speak("The rustle of a woman's dress was heard in the next room.", 7)?
+        let seconds = pcm.len().to_f64() / RATE.to_f64()
+        assert seconds > 1.5 && seconds < 8.0
+        let peak: f32 = 0.0
+        for x in pcm { peak = std.num.max(peak, std.f32.abs(x)) }
+        assert peak > 0.05
+    }
+}

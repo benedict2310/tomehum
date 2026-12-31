@@ -1,0 +1,137 @@
+namespace bloodbook
+
+fn said(raw: str) -> str {
+    let out = std.bytes.Bytes.new()
+    speakable(mut out, std.bytes.of_str(raw))
+    out.into_str_lossy()
+}
+
+fn from_lines(text: str) -> Script { clean(read_plain(std.bytes.of_str(text))) }
+
+const PROSE: str = "It was a quiet morning in the town, and nobody on the long street had yet opened a shutter or lit a stove. The baker alone was awake, as he had been since three, and he alone saw the grey horse come down the hill without a rider."
+
+test "note marks and symbols go, words stay" {
+    assert said("humanum est errare, * but...") == "humanum est errare, but..."
+    assert said("le Proverbe:*(2) \u{201c}Jerome\u{201d}[12].") == "le Proverbe: \u{201c}Jerome\u{201d}."
+    assert said("_very_ e\u{fb03}cient\u{a0}caf\u{e9}\u{ad}s") == "very efficient caf\u{e9}s"
+    assert said("Catiche,\u{201d} * muttered") == "Catiche,\u{201d} muttered"
+}
+
+test "chapter names" {
+    for s in ["chapter i", "book one: 1805", "xiv", "part two", "kapitel 3", "prologue"] { assert names_chapter(s) }
+    for s in ["part of him wanted to stay", "book in hand, he left", "it was late", ""] { assert !names_chapter(s) }
+}
+
+test "starts at chapter one, past the licence and contents" {
+    let toc = "Contents\n\nBOOK ONE\n\nCHAPTER I\n\nCHAPTER II\n\nAn odd title\n\nBOOK TWO\n\nCHAPTER I\n\nCHAPTER II\n\n"
+    let s = from_lines("Licence\n\n*** START OF THE PROJECT GUTENBERG EBOOK X ***\n\nX\n\n${toc}BOOK ONE\n\nCHAPTER I\n\n$PROSE*\n\n* A note.\n\n12\n\n* * *\n\nEnd.\n\n*** END OF THE PROJECT GUTENBERG EBOOK X ***\n\nLicence")
+    assert s.line_text(s.first) == "BOOK ONE"
+    assert s.line_text(s.first + 1) == "CHAPTER I"
+    assert s.line_text(s.first + 3) == "End."
+    assert s.lines.len() == s.first + 4
+}
+
+test "without headings it skips legal text" {
+    let s = from_lines("Copyright \u{a9} 2020. All rights reserved. $PROSE\n\n$PROSE")
+    assert s.first == 1
+}
+
+test "a dialogue of short lines is not contents" {
+    let s = from_lines("CHAPTER I\n\n$PROSE\n\nYes.\n\nNo.\n\nWhy?\n\nCHAPTER II\n\n$PROSE")
+    assert s.lines.len() == 7
+    assert s.first == 0
+}
+
+test "bullets and emphasis are not footnotes" {
+    let s = from_lines("CHAPTER I\n\n$PROSE\n\n* Bread\n\n* *Fresh* milk\n\n*Slowly* he rose.")
+    assert s.lines.len() == 5
+    assert s.line_text(2) == "Bread"
+    assert s.line_text(4) == "Slowly he rose."
+}
+
+test "chapters of one short paragraph stay" {
+    let text = ""
+    for n in ["I", "II", "III", "IV", "V", "VI"] { text = "${text}CHAPTER $n\n\nHe slept badly on night $n.\n\n" }
+    assert from_lines(text).lines.len() == 12
+    assert from_lines("$text$PROSE").lines.len() == 13
+}
+
+test "a long title in a heading tag is a chapter" {
+    let b = Book.new(64)
+    read_markup(mut b, std.bytes.of_str("<h2>Chapter 4. In which the travellers lose their way, find an inn, and wish that they had not</h2><p>$PROSE</p>"))?
+    assert clean(b).lines[0].role == .Chapter
+}
+
+test "a contents list goes even when its titles end like sentences" {
+    let list = ""
+    let body = ""
+    for n in ["I", "II", "III", "IV", "V", "VI"] {
+        list = "${list}CHAPTER $n\n\nTitle $n.\n\n"
+        body = "${body}CHAPTER $n\n\nTitle $n.\n\n$PROSE\n\n"
+    }
+    assert from_lines("$body$list").lines.len() == 18
+    assert from_lines("$list$body").lines.len() == 18
+    let loud = std.text.replace(std.text.replace(body, "Title", "TITLE"), ".\n\n$PROSE", "\n\n$PROSE")
+    assert from_lines("$loud$list").lines.len() == 18
+}
+
+fn from_page(page: str) -> Script fails { std.Malformed } {
+    let b = Book.new(64)
+    read_markup(mut b, std.bytes.of_str(page))?
+    clean(b)
+}
+
+test "one long title does not split a contents list" {
+    let titles = ["The Bag", "Of the Monstrous Pictures of Whales, and of the Less Erroneous Pictures of Whales and Whaling Scenes", "The Inn", "The Quilt", "The Street", "The Sermon"]
+    let list = ""
+    let body = ""
+    for i in 0..titles.len() {
+        list = "$list<p>Chapter ${i + 1}. ${titles[i]}</p>"
+        body = "$body<h2>Chapter ${i + 1}.<br>${titles[i].upper()}</h2><p>$PROSE Day $i.</p>"
+    }
+    let s = from_page("<h1>Whales</h1><p>by a sailor</p>$list$body")?
+    assert s.lines.len() == 14
+    assert s.line_text(s.first) == "Chapter 1. THE BAG"
+}
+
+test "a chapter far into the book is not its start" {
+    let long = ""
+    for i in 0..200 { long = "$long$PROSE Day $i.\n\n" }
+    let s = from_lines("Notes\n\n${long}Chapter 1\n\n$PROSE")
+    assert s.first == 1
+}
+
+test "a play starts at its first act, not at the act's contents entry" {
+    let talk = "<p>GUARD. A friend, and tired, and cold, and glad to see a light.</p><p>KING. Then sit, and tell us how the bridge came down.</p>"
+    let s = from_page("<h1>The Play</h1><p>ACT I</p><p>Scene I. A hill</p><p>Persons</p><p>A KING</p><h2>ACT I</h2><p>KING. Who goes there, and why so late at night?</p>$talk$talk")?
+    assert s.line_text(s.first) == "ACT I"
+    assert s.line_text(s.first + 1).starts_with("KING")
+}
+
+test "Roman numerals are spelled right and may be set off" {
+    for w in ["\u{2014} I \u{2014}", "[ iv ]", "XCIX", "II. The Red-Headed League", "Chapter XL"] { assert names_chapter(w.lower()) }
+    for w in ["lic.", "mild", "iiii", "C. Auguste Dupin", "I. was late.", "letter = fruit"] { assert !names_chapter(w.lower()) }
+}
+
+test "a year in the title is not the chapter's number" {
+    assert opens_book("chapter one: 1914")
+    assert !opens_book("chapter six: 1914")
+    assert !opens_book("chapter two: one day")
+}
+
+test "a prologue in short paragraphs is the start" {
+    let talk = "He looked at the door for a while and said nothing.\n\n\"You knew him, then,\" she said, and put down the lamp.\n\n"
+    let s = from_lines("Prologue\n\n$talk$talk${talk}Chapter 1\n\n$PROSE")
+    assert s.line_text(s.first) == "Prologue"
+}
+
+test "small Roman numbers are chapters when they begin at one" {
+    assert from_lines("i\n\n$PROSE A.\n\nii\n\n$PROSE B.\n\niii\n\n$PROSE C.").lines.len() == 6
+    assert from_lines("ix\n\n$PROSE A.\n\nx\n\n$PROSE B.").lines.len() == 3
+}
+
+test "verse under small Roman numbers stays" {
+    let text = ""
+    for n in ["i", "ii", "iii", "iv", "v", "vi"] { text = "$text$n\n\nThe tide of night $n\n\n" }
+    assert from_lines(text).lines.len() == 12
+}

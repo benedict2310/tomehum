@@ -1,0 +1,117 @@
+/// The local voice: Gradium Phonon through the C interface of its own runtime.
+namespace bloodbook
+
+pub shareable extern service Speech {
+    fn open(folder: std.ffi.CStr, unit: u32, language: std.ffi.CStr) -> Option<bloodkit.Obj> = "ptts_new"
+    fn speak(h: bloodkit.Obj, text: std.ffi.CStr, each: std.ffi.CFn<fn([f32], mut Sink) -> bool>, mut sink: Sink, mut timing: Timing) -> bool = "ptts_speak"
+    fn share(h: bloodkit.Obj) -> bloodkit.Obj = "ptts_share"
+    fn set_seed(h: bloodkit.Obj, seed: u64) = "ptts_set_seed"
+    fn last_error(h: Option<bloodkit.Obj>) -> std.ffi.CStr = "ptts_last_error"
+    fn close(h: bloodkit.Obj) = "ptts_free"
+    @c_symbol("bb_take_audio") fn taker() -> std.ffi.CFn<fn([f32], mut Sink) -> bool>
+    fn copy(to: u64, @ptr from: [f32], bytes: u64) -> u64 = "memcpy"
+    fn address(@ptr mut of: [f32], byte: i32, count: u64) -> u64 = "memset"
+}
+
+/// Where the engine's audio lands. `at` is the address of `room` samples.
+@repr(C)
+pub struct Sink {
+    at: u64
+    room: u64
+    used: u64 = 0
+    full: bool = false
+}
+
+/// Matches `PttsResult`.
+@repr(C)
+pub struct Timing {
+    frames: u32 = 0
+    samples: u64 = 0
+    first_ms: f64 = 0.0
+    total_ms: f64 = 0.0
+}
+
+@export("bb_take_audio")
+pub fn take_audio(pcm: [f32], mut sink: Sink) -> bool {
+    if sink.used + pcm.len() > sink.room {
+        sink.full = true
+        return false
+    }
+    provide { Speech } { let _ = Speech.copy(sink.at + sink.used * 4, pcm, pcm.len() * 4) }
+    sink.used += pcm.len()
+    true
+}
+
+pub const RATE: i32 = 24000
+
+/// The two voices: one quick, one slow and richer.
+@derive(Copy, Eq)
+pub enum Reader { Fast, Rich }
+
+pub fn Reader.id(r: Reader) -> str { match r { .Fast => "phonon-31m-en", .Rich => "zonos3-mini-rupert" } }
+/// Names finished audio. It changes when a voice is spoken differently, so older files are not reused.
+pub fn Reader.recipe(r: Reader) -> str {
+    match r { .Fast => r.id(), .Rich => "${r.id()} checked" }
+}
+
+pub fn Reader.rate(r: Reader) -> i32 { match r { .Fast => RATE, .Rich => 44100 } }
+pub fn Reader.name(r: Reader) -> str { match r { .Fast => "fast", .Rich => "rich" } }
+
+pub fn Reader.of(id: str) -> Reader { if id == Reader.Rich.id() { .Rich } else { .Fast } }
+pub fn Reader.other(r: Reader) -> Reader { match r { .Fast => .Rich, .Rich => .Fast } }
+
+/// The longest audio one piece may make: 90 seconds.
+const ROOM: u64 = 24000 * 90
+
+pub struct Mute { pub why: str }
+
+/// A loaded model. It speaks one piece at a time, on one core.
+pub struct Voice {
+    handle: bloodkit.Obj
+    room: Vec<f32>
+}
+
+fn engine_error(h: Option<bloodkit.Obj>) -> Mute needs { Speech } {
+    Mute { why: Speech.last_error(h).to_str() ?? "The voice engine failed." }
+}
+
+fn c_text(s: str) -> std.ffi.CStr needs { std.mem.Arena } fails { Mute } {
+    std.ffi.CStr.from_str(s) catch { std.Malformed { .. } => fail Mute { why: "The text holds a zero byte." } }
+}
+
+/// `folder` holds `config.json`, `tokenizer.json`, `model.q8.gguf` and the voice files.
+pub fn Voice.open(folder: str, language: str) -> Voice needs { Speech } fails { Mute } {
+    provide { std.mem.Arena } {
+        let .Some(handle) = Speech.open(c_text(folder)?, 0, c_text(language)?) else { fail engine_error(.None) }
+        Voice { handle, room: Vec.filled(ROOM, 0.0) }
+    }
+}
+
+/// Another voice over the same weights, for another core.
+pub fn Voice.share(v: Voice) -> Voice needs { Speech } {
+    Voice { handle: Speech.share(v.handle), room: Vec.filled(ROOM, 0.0) }
+}
+
+pub fn Voice.close(v: Voice) needs { Speech } { Speech.close(v.handle) }
+
+/// Speaks `text` as mono samples at `RATE`. The same seed gives the same reading.
+pub fn Voice.speak(mut v: Voice, text: str, seed: u64) -> Vec<f32> needs { Speech } fails { Mute } {
+    provide { std.mem.Arena } {
+        Speech.set_seed(v.handle, seed)
+        let sink = Sink { at: Speech.address(mut v.room, 0, 0), room: ROOM }
+        let timing = Timing {}
+        let ok = Speech.speak(v.handle, c_text(text)?, Speech.taker(), mut sink, mut timing)
+        if !ok { fail engine_error(.Some(v.handle)) }
+        if sink.full { fail Mute { why: "The voice did not stop at the end of a sentence." } }
+        v.room[0..sink.used].to_vec()
+    }
+}
+
+/// Silence after a piece, in samples.
+pub fn rest_samples(rest: Rest, rate: u64) -> u64 {
+    match rest {
+        .Sentence => rate / 5
+        .Paragraph => rate / 2
+        .Chapter => rate
+    }
+}

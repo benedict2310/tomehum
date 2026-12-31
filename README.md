@@ -1,2 +1,31 @@
-# bloodbook
-Turns EPUB, MOBI, PDF, HTML and text books into audiobooks on macOS with local voice models. Written in Blood.
+# Bloodbook
+
+Drop an EPUB, MOBI, PDF, HTML or text book on the window and listen to it. Everything runs on your Mac; only the voices are downloaded, once. Written in [Blood](https://blood-lang.org) on [BloodKit](https://github.com/rastreus/bloodkit).
+
+- Finds where the book starts and leaves out licences, contents lists, page numbers and running headers. Click another line to start there.
+- Plays while the rest is being spoken, and goes on where it stopped after quitting.
+- Downloads a voice from the first screen. A download that stops goes on where it was.
+- Saves a chaptered M4B to Downloads.
+
+English only so far. Copy-protected books and scanned PDFs can't be read.
+
+## Voices
+
+| Voice | Download | War and Peace (53 hours) on an M4 Pro | Licence |
+| --- | --- | --- | --- |
+| Fast: [Phonon 31M](https://huggingface.co/gradium/phonon-31m-en) | 65 MB | 15 minutes | Apache 2.0 |
+| Rich: [ZONOS3-Mini](https://huggingface.co/Zyphra/ZONOS3-Mini) | 1.2 GB | about 10 hours (estimated) | Apache 2.0 |
+
+The rich voice sometimes leaves words out. A piece whose audio is too short for its text is spoken again, but a gap of a few words can still get through.
+
+## Build
+
+Needs an Apple silicon Mac with macOS 15, Xcode's command line tools, Blood 0.0.28, Rust and CMake.
+
+```sh
+sh engine/build.sh   # once: both voice engines
+sh build.sh          # build/Bloodbook.app
+sh check.sh          # checks, lint and tests
+```
+
+`kit/` is BloodKit with accented text, file drop, background callbacks and the space key added. Its licence is in `third_party/`.

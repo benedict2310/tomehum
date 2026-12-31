@@ -1,0 +1,38 @@
+namespace bloodbook
+
+fn pieces(text: str) -> Vec<str> {
+    let s = Script { text: std.bytes.Bytes.new(), lines: [] }
+    s.text.push_str(text)
+    s.lines.push(Line { role: .Prose, start: 0, end: s.text.len(), source: 0 })
+    let out: Vec<str> = []
+    for p in cut(s) { out.push(std.text.from_utf8_lossy(s.text.view_range(p.start, p.end))) }
+    out
+}
+
+fn first_sentence(s: str) -> str {
+    let b: [u8] = s
+    std.text.from_utf8_lossy(b[0..sentence_end(b, 0)])
+}
+
+test "sentences end where a reader would stop" {
+    assert first_sentence("He met Mr. Smith. Then he left.") == "He met Mr. Smith."
+    assert first_sentence("\u{201C}What?\u{201D} said he. She nodded.") == "\u{201C}What?\u{201D} said he."
+    assert first_sentence("I waited... Nothing.") == "I waited..."
+    assert first_sentence("It cost 3.50 rubles. Cheap.") == "It cost 3.50 rubles."
+    assert first_sentence("\u{5F7C}\u{306F}\u{6765}\u{305F}\u{3002}\u{96E8}\u{3002}") == "\u{5F7C}\u{306F}\u{6765}\u{305F}\u{3002}"
+}
+
+test "short sentences share a piece and nothing is lost" {
+    assert pieces("One. Two. Three.").len() == 1
+    let long = std.text.repeat("He walked on, and the road went with him; ", 60)
+    let got = pieces(std.text.trim(long))
+    assert got.len() > 5
+    for p in got { assert p.len() <= MOST }
+    assert std.text.join(got, " ") == std.text.trim(long)
+}
+
+test "text without spaces is still cut on letter edges" {
+    let got = pieces(std.text.repeat("\u{6F22}", 400))
+    assert std.text.join(got, "") == std.text.repeat("\u{6F22}", 400)
+    for p in got { assert p.len() <= MOST }
+}

@@ -3,12 +3,17 @@ namespace bloodbook
 
 struct Item { id: str, path: str, nav: bool }
 
+/// A line of the book's own table of contents, or a landmark. `spot` is an element's id, or "" for the whole file.
+struct Entry { title: str, path: str, spot: str, types: str }
+
 struct Opf {
     title: str = ""
     author: str = ""
     language: str = ""
     items: Vec<Item>
     spine: Vec<str>
+    /// Where the guide says that the text starts.
+    texts: Vec<Entry> = []
 }
 
 fn attr(t: xml.Token, buf: [u8], name: str) -> str {
@@ -69,6 +74,8 @@ fn parse_opf(data: [u8], path: str) -> Opf fails { xml.Error } {
                             })
                         } else if field == "itemref" && attr(token, buf, "linear") != "no" {
                             opf.spine.push(attr(token, buf, "idref"))
+                        } else if field == "reference" && (attr(token, buf, "type") == "text" || attr(token, buf, "type") == "start") {
+                            opf.texts.push(entry("", path, attr(token, buf, "href"), ""))
                         }
                     }
                     .Text => {
@@ -88,6 +95,137 @@ fn parse_opf(data: [u8], path: str) -> Opf fails { xml.Error } {
     }
 }
 
+fn entry(title: str, base: str, href: str, types: str) -> Entry {
+    let cut = find_byte(href, 0, '#')
+    let bytes: [u8] = href
+    Entry { title: title.clone(), path: resolve(base, href), spot: std.text.from_utf8_lossy(bytes[std.num.min(cut + 1, bytes.len())..bytes.len()]), types: types.clone() }
+}
+
+/// The entries of an EPUB 2 table of contents.
+fn parse_ncx(data: [u8], path: str) -> Vec<Entry> fails { xml.Error } {
+    let sc = xml.Scanner.new()
+    sc.try_push(data)?
+    sc.finish()
+    let out: Vec<Entry> = []
+    let title = ""
+    let point = false
+    let label = false
+    loop {
+        match sc.next()? {
+            .Token { token } => {
+                let buf = sc.buffer()
+                let tag = if token.kind == .StartTag || token.kind == .EmptyTag || token.kind == .EndTag { std.text.from_utf8_lossy(token.local(buf)) } else { "" }
+                match token.kind {
+                    .StartTag | .EmptyTag => match tag {
+                        "navPoint" => {
+                            point = true
+                            title = ""
+                        }
+                        "pageTarget" | "navTarget" => point = false
+                        "text" => label = true
+                        "content" => if point { out.push(entry(title, path, attr(token, buf, "src"), "")) }
+                        _ => ()
+                    }
+                    .Text => if label && point { title = "$title${xml.decode(token.content(buf))}" }
+                    .EndTag => if tag == "text" { label = false }
+                    _ => ()
+                }
+            }
+            _ => return out
+        }
+    }
+}
+
+/// The table of contents and the landmarks of an EPUB 3 navigation page, in that order.
+fn parse_nav(data: [u8], path: str) -> (Vec<Entry>, Vec<Entry>) fails { xml.Error } {
+    let sc = xml.Scanner.new()
+    sc.try_push(data)?
+    sc.finish()
+    let contents: Vec<Entry> = []
+    let marks: Vec<Entry> = []
+    let list = ""
+    let open: Option<Entry> = .None
+    loop {
+        match sc.next()? {
+            .Token { token } => {
+                let buf = sc.buffer()
+                match token.kind {
+                    .StartTag => {
+                        if token.named(buf, "nav") { list = "${attr(token, buf, "type")} ${attr(token, buf, "role")}" }
+                        else if token.named(buf, "a") { open = .Some(entry("", path, attr(token, buf, "href"), attr(token, buf, "type"))) }
+                    }
+                    .Text => if open is .Some(e) { open = .Some(Entry { title: "${e.title}${xml.decode(token.content(buf))}", ..e.clone() }) }
+                    .EndTag => {
+                        if token.named(buf, "nav") { list = "" }
+                        if token.named(buf, "a") && open is .Some(e) {
+                            if list.contains("toc") { contents.push(e.clone()) } else if list.contains("landmarks") { marks.push(e.clone()) }
+                            open = .None
+                        }
+                    }
+                    _ => ()
+                }
+            }
+            _ => return (contents, marks)
+        }
+    }
+}
+
+/// Marks what the table of contents names at `block`. Its title makes a heading of the paragraph that
+/// repeats it, because many shops' books style their headings by class alone.
+fn Book.name_section(mut b: Book, title: str, block: u64) {
+    let want = letters_key(title)
+    let all = b.text.view_of()
+    let low = std.text.lower(title)
+    for k in block..std.num.min(block + 3, b.blocks.len()) {
+        let at = b.blocks[k]
+        if at.end - at.start > LONG { return }
+        let key = letters_key(all[at.start..at.end])
+        let text = std.text.lower(std.text.from_utf8_lossy(all[at.start..at.end]))
+        if key == want || (at.end - at.start > 3 && low.ends_with(text)) {
+            b.blocks[k].kind = .Heading
+            return
+        }
+        if k + 1 < b.blocks.len() && letters_key("$text${std.text.lower(std.text.from_utf8_lossy(all[b.blocks[k + 1].start..b.blocks[k + 1].end]))}") == want {
+            b.blocks[k].kind = .Heading
+            return
+        }
+    }
+}
+
+fn block_of(spots: Vec<Spot>, id: str, before: u64) -> u64 {
+    for s in spots { if s.id == id { return s.block } }
+    before
+}
+
+/// Reads one file of the book and files it under what the contents list calls its parts. Returns the place it ends in.
+fn read_file(mut book: Book, page: [u8], path: str, contents: Vec<Entry>, opens: Option<Entry>, place: Place) -> Place fails { std.Malformed } {
+    let ids: Map<str, bool> = Map.new()
+    let here: Vec<u64> = []
+    let whole = false
+    for i in 0..contents.len() {
+        if contents[i].path != path { continue }
+        here.push(i)
+        if contents[i].spot == "" { whole = true } else { ids.insert(contents[i].spot.clone(), true) }
+    }
+    if opens is .Some(o) && o.path == path && o.spot != "" { ids.insert(o.spot.clone(), true) }
+    let before = book.blocks.len()
+    let spots = read_section(mut book, page, ids, if whole { .Unsaid } else { place })?
+    if opens is .Some(o) && o.path == path && book.opens is .None { book.opens = .Some(block_of(spots, o.spot, before)) }
+    // An entry can lead into a table that was left out at the end of the file.
+    for s in mut spots { s.block = std.num.min(s.block, book.blocks.len()) }
+    let last = place
+    if whole { last = .Unsaid }
+    for n in 0..here.len() {
+        let e = contents[here[n]]
+        let from = block_of(spots, e.spot, before)
+        let to = if n + 1 < here.len() { block_of(spots, contents[here[n + 1]].spot, before) } else { book.blocks.len() }
+        last = if is_aside(std.text.lower(e.title.trim())) { .Aside } else { .Unsaid }
+        for k in from..std.num.max(from, to) { if book.blocks[k].place == .Unsaid || last == .Unsaid && book.blocks[k].place == place { book.blocks[k].place = last } }
+        book.name_section(e.title.trim(), from)
+    }
+    last
+}
+
 pub fn read_epub(data: [u8]) -> Book fails { Unreadable } {
     try {
         let zipped = zip.Archive.from_bytes(data)?
@@ -100,12 +238,33 @@ pub fn read_epub(data: [u8]) -> Book fails { Unreadable } {
         let at: Map<str, u64> = Map.new()
         for i in 0..opf.items.len() { at.insert(opf.items[i].id.clone(), i) }
         let book = Book.new(data.len() * 3)
+        let contents: Vec<Entry> = []
+        let marks: Vec<Entry> = []
+        for item in opf.items {
+            if zipped.find(item.path) is .Some(entry) {
+                if item.nav {
+                    let data = zipped.bytes_at(entry, opts)?
+                    // Without these lists the book can still be read.
+                    try {
+                        let (list, places) = parse_nav(data, item.path)?
+                        contents = list
+                        marks = places
+                    } catch { _ => () }
+                } else if contents.len() == 0 && item.path.ends_with(".ncx") {
+                    contents = parse_ncx(zipped.bytes_at(entry, opts)?, item.path) catch { _ => [] }
+                }
+            }
+        }
+        // A guide that calls every file the text says nothing.
+        let opens: Option<Entry> = if opf.texts.len() == 1 { .Some(opf.texts[0].clone()) } else { .None }
+        for m in marks { if has_word_of(m.types, ["bodymatter", "text", "start"]) { opens = .Some(m.clone()) } }
+        let place: Place = .Unsaid
         for id in opf.spine {
             if at.lookup_str(id) is .Some(i) {
                 // A missing chapter should not cost the reader the rest of the book.
                 if !opf.items[i].nav && zipped.find(opf.items[i].path) is .Some(entry) {
                     let page = decode_text(zipped.bytes_at(entry, opts)?)
-                    read_markup(mut book, std.bytes.of_str(page))?
+                    place = read_file(mut book, page, opf.items[i].path, contents, opens, place)?
                 }
             }
         }

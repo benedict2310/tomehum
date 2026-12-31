@@ -114,11 +114,11 @@ fn clause_cut(s: [u8], from: u64, end: u64) -> u64 {
     at
 }
 
-/// Pieces from the line the reader chose to the end of the book.
+/// Pieces of the lines between the start and the end that the reader can move.
 pub fn cut(script: Script) -> Vec<Piece> {
     let out: Vec<Piece> = Vec.with_capacity(script.text.len() / 160 + 16)
     let all = script.text.view_of()
-    for l in script.first..script.lines.len() {
+    for l in script.first..script.end {
         let line = script.lines[l]
         let s = all[line.start..line.end]
         let begin: u64 = 0

@@ -4,6 +4,7 @@ fn pieces(text: str) -> Vec<str> {
     let s = Script { text: std.bytes.Bytes.new(), lines: [] }
     s.text.push_str(text)
     s.lines.push(Line { role: .Prose, start: 0, end: s.text.len(), source: 0 })
+    s.end = 1
     let out: Vec<str> = []
     for p in cut(s) { out.push(std.text.from_utf8_lossy(s.text.view_range(p.start, p.end))) }
     out

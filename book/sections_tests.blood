@@ -1,0 +1,134 @@
+namespace bloodbook
+
+const TALE: str = "She walked down to the harbour in the rain and told the boatman everything that had happened since the morning, and he listened without a word until the lamps were lit along the whole of the quay. "
+
+fn page(parts: Vec<str>) -> Script fails { std.Malformed } {
+    let b = Book.new(4096)
+    for p in parts { read_markup(mut b, p)? }
+    clean(b)
+}
+
+fn chapter(name: str) -> str {
+    let told = ""
+    for _ in 0..20 { told = "$told<p>$TALE</p>" }
+    "<h2>$name</h2>$told"
+}
+
+fn ends_at(s: Script) -> str { if s.end < s.lines.len() { s.line_text(s.end) } else { "" } }
+
+test "the text ends before thanks, notes and an index" {
+    let s = page([chapter("Chapter 1"), chapter("Chapter 2"), "<h2>Acknowledgements</h2><p>$TALE</p><h2>Notes</h2><h3>Chapter 1</h3><p>$TALE</p><h2>Index</h2><p>rain, 1</p>"])?
+    assert ends_at(s) == "Acknowledgements"
+}
+
+test "an epilogue or an appendix after the thanks is still read" {
+    for name in ["Epilogue", "Afterword", "Appendix A: The Boats"] {
+        let s = page([chapter("Chapter 1"), chapter("Chapter 2"), "<h2>Acknowledgements</h2><p>$TALE</p><h2>$name</h2><p>$TALE</p>"])?
+        assert s.end == s.lines.len()
+    }
+}
+
+test "notes after every story end only the last one" {
+    let s = page([chapter("The Harbour"), "<h2>Notes</h2><p>$TALE</p>", chapter("The Quay"), chapter("The Lamps"), "<h2>Notes</h2><p>$TALE</p>"])?
+    assert s.end == s.lines.len() - 2
+}
+
+test "nothing after a sample of another book is read" {
+    let s = page([chapter("Chapter 1"), chapter("Chapter 2"), "<h2>An excerpt from The Tide</h2>", chapter("Night")])?
+    assert ends_at(s) == "An excerpt from The Tide"
+}
+
+test "a chapter called Notes in the first half ends nothing" {
+    let s = page([chapter("Chapter 1"), "<h2>Notes</h2><p>$TALE</p>", chapter("Chapter 2"), chapter("Chapter 3")])?
+    assert s.end == s.lines.len()
+}
+
+test "an appendix after THE END in a file without headings is read" {
+    let b = Book.new(4096)
+    read_markup(mut b, "${chapter("Chapter 1")}<p>THE END</p><p>APPENDIX.</p><p>$TALE</p>")?
+    let s = clean(b)
+    assert s.end == s.lines.len()
+}
+
+test "an index without a heading is found by its page numbers" {
+    let list = ""
+    for i in 0..15 { list = "$list<p>boats, $i, 12, 40</p>" }
+    let s = page([chapter("Chapter 1"), "$list"])?
+    assert ends_at(s) == "boats, 0, 12, 40"
+}
+
+test "the reader can move both marks" {
+    let s = page([chapter("Chapter 1")])?
+    s.bound(2, 5)
+    assert cut(s)[0].line == 2 && cut(s)[cut(s).len() - 1].line == 4
+    s.bound(6, 6)
+    s.bound(0, 999)
+    assert s.first == 2 && s.end == 5
+}
+
+test "sections of a file say what they are for" {
+    let b = Book.new(64)
+    read_markup(mut b, "<section epub:type='dedication'><div>To M.</div></section><section epub:type='bodymatter chapter'><p>Rain.</p></section><p>Sun.</p>")?
+    assert b.blocks[0].place == .Aside && b.blocks[1].place == .Body && b.blocks[2].place == .Unsaid
+}
+
+test "notes and their marks are left out, and powers stay" {
+    let b = Book.new(64)
+    read_markup(mut b, "<p>Rain<a epub:type='noteref' href='#n'>7</a> fell<sup><a href='#x'>12</a></sup> on<a href='#y'><sup>*</sup></a> 10<sup>6</sup> <a href='#z'>1914</a> boats.</p><aside epub:type='footnote'><p>See p. 4.</p></aside><p class='footnote'>Ibid.</p><p>Sun.</p>")?
+    assert b.blocks.len() == 2
+    assert b.block_text(0)? == "Rain fell on 106 1914 boats."
+}
+
+test "listings and data tables are left out, verse and a bill stay" {
+    let b = Book.new(64)
+    read_markup(mut b, "<pre class='code'>x</pre><pre>if (a == b) { go(); }</pre><pre>The rain it raineth every day</pre><table><tr><th>Boat</th><th>Year</th></tr><tr><td>Ann</td><td>1914</td></tr></table><table><tr><td>Beans</td><td>3 shillings</td></tr><tr><td>Rope</td><td>1 shilling</td></tr></table>")?
+    assert b.block_text(0)? == "The rain it raineth every day"
+    assert b.block_text(1)?.starts_with("Beans")
+}
+
+test "Markdown reads as text" {
+    let b = read_markdown("---\ntitle: \"The Harbour\"\nauthor: A. Writer\n---\n# Chapter 1\n\nShe *walked*[^1] to [the quay](http://x.y).\n\n```\nlet x = 1\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n[^1]: Slowly.\n\n- Rain\n")?
+    assert b.title == "The Harbour" && b.author == "A. Writer"
+    assert b.blocks.len() == 3
+    assert b.blocks[0].kind == .Heading
+    assert b.block_text(1)? == "She walked to the quay."
+    assert b.block_text(2)? == "Rain"
+}
+
+test "a page's title and its main part" {
+    let s = "<html><head><title>The\n Quay &amp; I</title></head><body><div>Menu</div><main id=a><p>Rain.</p><!-- </main> --><p>Sun.</p></main><div>Imprint</div>"
+    assert page_title(s) == "The Quay & I"
+    let b = Book.new(64)
+    read_markup(mut b, main_part(s))?
+    assert b.blocks.len() == 2
+}
+
+test "a bookmark names a line and leaves out an index" {
+    let lines: Vec<PrintLine> = []
+    for t in ["The Quay", "She walked there.", "Index", "rain, 4"] { lines.push(PrintLine { page: if lines.len() < 2 { 3 } else { 4 }, x: 0.0, y: 700.0 - lines.len().to_f64() * 12.0, text: t.clone() }) }
+    name_lines(mut lines, [Bookmark { title: "2. The Quay", page: 3 }, Bookmark { title: "Index", page: 4 }])
+    assert lines[0].named && !lines[1].named && !lines[1].aside && lines[2].aside && lines[3].aside
+}
+
+test "a rule that opens a Markdown file hides nothing" {
+    let b = read_markdown("---\n\nRain.\n\n---\n\nSun.\n")?
+    assert b.block_text(0)? == "Rain." && b.blocks.len() == 2
+}
+
+test "Markdown front matter can open with a comment or a blank line" {
+    for top in ["# Made by hand\n", "\n", "\n# Made by hand\n\n"] {
+        let b = read_markdown("---\n${top}title: Rain\nauthor: A. Writer\n---\n\nSun.\n")?
+        assert b.title == "Rain" && b.author == "A. Writer" && b.blocks.len() == 1
+    }
+    let talk = read_markdown("---\n\n# Chapter 1\n\nTom: Hello.\n\n---\n\nSun.\n")?
+    assert talk.blocks.len() == 3
+}
+
+test "text between two rules is not front matter" {
+    for line in ["https://example.com", "10:30", "note: it rained.\n\nThen it stopped."] {
+        let b = read_markdown("---\n\n# Chapter 1\n\n$line\n\n---\n\nSun.\n")?
+        assert b.blocks.len() >= 3 && b.block_text(0)? == "Chapter 1"
+    }
+    let b = read_markdown("---\ntitle: Rain\ntags:\n- sea\nPublish date: 2020\nabout: |\n  Wet.\n---\nSun.\n")?
+    assert b.title == "Rain" && b.blocks.len() == 1
+}

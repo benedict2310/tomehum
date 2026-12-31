@@ -81,12 +81,12 @@ fn Library.start(l: Library, program: str, args: Vec<str>) -> std.sys.IoChild ne
 }
 
 /// Speaks the book from run `from` on, then the runs before it, at low priority.
-pub fn Library.speak(l: Library, book: str, first: u64, from: u64) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
-    l.start("/usr/bin/nice", ["-n", "5", std.sys.Process.self_path()?, "--speak", book.clone(), "$first", "$from", "${std.sys.Process.pid()}", l.reader.id()])?
+pub fn Library.speak(l: Library, book: str, first: u64, end: u64, from: u64) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    l.start("/usr/bin/nice", ["-n", "5", std.sys.Process.self_path()?, "--speak", book.clone(), "$first", "$end", "$from", "${std.sys.Process.pid()}", l.reader.id()])?
 }
 
-pub fn Library.export(l: Library, reader: Reader, book: str, first: u64, to: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
-    l.start(std.sys.Process.self_path()?, ["--export", book.clone(), "$first", to.clone(), reader.id()])?
+pub fn Library.export(l: Library, reader: Reader, book: str, first: u64, end: u64, to: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    l.start(std.sys.Process.self_path()?, ["--export", book.clone(), "$first", "$end", to.clone(), reader.id()])?
 }
 
 /// The download so far, which a stopped one goes on from.
@@ -146,7 +146,7 @@ pub fn numbers(s: str) -> Vec<u64> {
         if !open { out.push(0) }
         open = true
         let i = out.len() - 1
-        out[i] = out[i] * 10 + (b - '0').to_u64()
+        out[i] = out[i].saturating_mul(10).saturating_add((b - '0').to_u64())
     }
     out
 }

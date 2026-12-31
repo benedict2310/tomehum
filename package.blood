@@ -10,6 +10,7 @@ Package {
         Dep { name: "xml", source: .Blood }
         Dep { name: "zip", source: .Blood }
         Dep { name: "html", source: .Blood }
+        Dep { name: "md", source: .Blood }
     ]
     ffi: Ffi {
         symbols: [
@@ -39,6 +40,7 @@ Package {
             "objc_setAssociatedObject", "objc_getAssociatedObject", "bk_drag_enter", "bk_drag_exit", "bk_drag_drop",
             // PDF
             "PDFDocument", "fileURLWithPath:", "initWithURL:", "isLocked", "pageCount", "pageAtIndex:", "string",
+            "outlineRoot", "numberOfChildren", "childAtIndex:", "label", "destination", "page", "indexForPage:",
             "selectionForRange:", "boundsForPage:", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop",
             // Voice
             "ptts_*", "audiocpp_*", "bb_take_audio", "memset",

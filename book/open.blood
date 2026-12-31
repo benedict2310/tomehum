@@ -13,15 +13,21 @@ pub fn open_book(path: str, data: [u8]) -> Book needs { PdfKit, std.tasks.Tasks 
     } else if name.ends_with(".html") || name.ends_with(".htm") || name.ends_with(".xhtml") {
         let page = decode_text(data)
         let b = Book.new(n)
-        read_markup(mut b, std.bytes.of_str(page)) catch {
+        read_markup(mut b, main_part(std.bytes.of_str(page))) catch {
             std.Malformed { .. } => fail Unreadable { why: "This HTML file can't be read." }
         }
+        b.title = page_title(std.bytes.of_str(page))
         b
-    } else if name.ends_with(".txt") || name.ends_with(".text") || name.ends_with(".md") {
+    } else if name.ends_with(".md") || name.ends_with(".markdown") || name.ends_with(".mdown") {
+        let page = decode_text(data)
+        read_markdown(std.bytes.of_str(page)) catch {
+            std.Malformed { .. } => fail Unreadable { why: "This Markdown file can't be read." }
+        }
+    } else if name.ends_with(".txt") || name.ends_with(".text") {
         let page = decode_text(data)
         read_plain(std.bytes.of_str(page))
     } else {
-        fail Unreadable { why: "Drop an EPUB, MOBI, PDF, HTML or text file." }
+        fail Unreadable { why: "Drop an EPUB, MOBI, PDF, HTML, Markdown or text file." }
     }
     if book.blocks.len() == 0 { fail Unreadable { why: "No text was found in this file." } }
     book

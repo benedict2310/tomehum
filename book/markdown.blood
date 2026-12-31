@@ -1,0 +1,103 @@
+/// Reads Markdown by way of HTML, so its code, tables and notes are treated as anywhere else.
+namespace bloodbook
+
+pub fn read_markdown(data: [u8]) -> Book fails { std.Malformed } {
+    let book = Book.new(data.len())
+    let from = read_front(mut book, data)
+    let page: Vec<u8> = Vec.with_capacity(data.len() * 2)
+    let r = md.Renderer.html(md.Options { flavor: .Gfm, unsafe_html: true, heading_ids: false })
+    r.feed(without_notes(data[from..data.len()]).view_of(), mut page)
+    r.finish_into(mut page)
+    read_markup(mut book, page)?
+    if book.title == "" && book.blocks.len() > 0 && book.blocks[0].kind == .Heading { book.title = book.block_text(0)? }
+    book
+}
+
+/// Takes the title and author from the `---` lines that may open the file. Returns where the text begins.
+fn read_front(mut book: Book, data: [u8]) -> u64 {
+    let i = line_end(data, 0)
+    if std.text.from_utf8_lossy(data[0..i]).trim() != "---" { return 0 }
+    i += 1
+    if !is_front(data, i) { return 0 }
+    while i < data.len() {
+        let end = line_end(data, i)
+        let line = std.text.from_utf8_lossy(data[i..end])
+        i = std.num.min(end + 1, data.len())
+        if line.trim() == "---" || line.trim() == "..." { return i }
+        for (name, author) in [("title:", false), ("author:", true)] {
+            if !line.starts_with(name) { continue }
+            let bytes: [u8] = line
+            let value = std.text.from_utf8_lossy(bytes[name.len()..bytes.len()]).trim().trim_matches("\"'[]")
+            if author { book.author = value } else { book.title = value }
+        }
+    }
+    0
+}
+
+/// Whether the lines from `from` to the next `---` are all metadata. Otherwise the rule above them parts two scenes.
+fn is_front(data: [u8], from: u64) -> bool {
+    let i = from
+    let named = false
+    while i < data.len() {
+        let end = line_end(data, i)
+        let line = data[i..end]
+        let text = std.text.from_utf8_lossy(line).trim()
+        if text == "---" || text == "..." { return named }
+        let key: u64 = 0
+        while key < line.len() && line[key] != ':' && (is_name(line[key]) || line[key] == '_') { key += 1 }
+        let has_key = key > 0 && key < line.len() && line[key] == ':' && (key + 1 == line.len() || is_space(line[key + 1]))
+        if has_key && !named {
+            // Under a heading or a blank line, "Tom: Hello" is more likely speech.
+            if i > from && line[0] >= 'A' && line[0] <= 'Z' { return false }
+            named = true
+        }
+        // Values go on in lines set further in, in lists and in closing brackets.
+        let goes_on = named && line.len() > 0 && (is_space(line[0]) || text.starts_with("- ") || text.starts_with("]") || text.starts_with("}") || text.contains(": ") || text.ends_with(":"))
+        if text != "" && !text.starts_with("#") && !has_key && !goes_on { return false }
+        i = end + 1
+    }
+    false
+}
+
+/// The text without footnotes: their marks `[^1]`, and the paragraphs that open with `[^1]:`.
+fn without_notes(data: [u8]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(data.len())
+    let note = false
+    let fenced = false
+    let i: u64 = 0
+    while i < data.len() {
+        let end = std.num.min(line_end(data, i) + 1, data.len())
+        let line = data[i..end]
+        i = end
+        if line.starts_with(std.bytes.of_str("```")) || line.starts_with(std.bytes.of_str("~~~")) { fenced = !fenced }
+        if fenced {
+            out.push_bytes(line)
+            continue
+        }
+        let mark = caret_mark(line, 0)
+        if mark > 0 && mark < line.len() && line[mark] == ':' {
+            note = true
+            continue
+        }
+        // A note goes on in lines set further in, and in the lines right under it.
+        if note && line[0] != ' ' && line[0] != '\t' { note = is_blank(line, 0, line.len()) }
+        if note { continue }
+        let k: u64 = 0
+        while k < line.len() {
+            let skip = caret_mark(line, k)
+            if skip > 0 { k += skip } else {
+                out.push_byte(line[k])
+                k += 1
+            }
+        }
+    }
+    out
+}
+
+/// The length of a mark such as `[^1]` at `i`, or 0.
+fn caret_mark(s: [u8], i: u64) -> u64 {
+    if i + 3 >= s.len() || s[i] != '[' || s[i + 1] != '^' { return 0 }
+    let k = i + 2
+    while k < s.len() && s[k] != ']' && !is_space(s[k]) { k += 1 }
+    if k < s.len() && s[k] == ']' { k + 1 - i } else { 0 }
+}

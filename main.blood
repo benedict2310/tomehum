@@ -1,6 +1,6 @@
 /// `bloodbook [FILE]` opens the window, and `--seconds N [FILE]` closes it after N seconds.
-/// `--read FILE` prints the script with # before headings and - before skipped lines, `--render FILE COUNT` speaks its first COUNT files of audio,
-/// and `--export FILE LINE M4B` joins the finished audio of a book that starts at LINE.
+/// `--read FILE` prints the script with # before headings and - before lines left out, `--render FILE COUNT` speaks its first COUNT files of audio,
+/// and `--export FILE START END M4B` joins the finished audio of a book read from line START to before line END.
 /// Both take the id of a voice at the end; without one they use the fast voice.
 namespace bloodbook
 
@@ -41,11 +41,11 @@ fn run() -> u8
     } fails { bloodkit.Broken, std.sys.IoError, Unreadable, std.Malformed, Mute } {
     let args = std.os.args()
     if args.len() == 2 && args[0] == "--read" { return print_script(args[1])? }
-    if args.len() == 6 && args[0] == "--speak" {
-        return speak_book(Reader.of(args[5]), args[1], whole(args[2])?, whole(args[3])?, std.u64.MAX, whole(args[4])?)?
+    if args.len() == 7 && args[0] == "--speak" {
+        return speak_book(Reader.of(args[6]), args[1], whole(args[2])?, whole(args[3])?, whole(args[4])?, std.u64.MAX, whole(args[5])?)?
     }
-    if (args.len() == 3 || args.len() == 4) && args[0] == "--render" { return speak_book(Reader.of(args.get(3) ?? ""), args[1], std.u64.MAX, 0, whole(args[2])?, 0)? }
-    if (args.len() == 4 || args.len() == 5) && args[0] == "--export" { return export_book(Reader.of(args.get(4) ?? ""), args[1], whole(args[2])?, args[3])? }
+    if (args.len() == 3 || args.len() == 4) && args[0] == "--render" { return speak_book(Reader.of(args.get(3) ?? ""), args[1], std.u64.MAX, std.u64.MAX, 0, whole(args[2])?, 0)? }
+    if (args.len() == 5 || args.len() == 6) && args[0] == "--export" { return export_book(Reader.of(args.get(5) ?? ""), args[1], whole(args[2])?, whole(args[3])?, args[4])? }
     if args.len() >= 2 && args[0] == "--seconds" {
         let n = std.num.parse_u64(args[1]) catch { _ => fail bloodkit.Broken { why: "--seconds takes a whole number" } }
         return show(if args.len() > 2 { args[2] } else { "" }, .Some(n))?
@@ -77,8 +77,8 @@ fn print_script(path: str) -> u8 needs { PdfKit, std.sys.Fs, std.sys.Stdio, std.
     for line in script.lines { if line.role == .Chapter { chapters += 1 } }
     std.sys.Stdio.eprintln("${book.title} | ${book.author} | ${book.language}")
     std.sys.Stdio.eprintln("read ${(read - began) / 1000} us, clean ${(done - read) / 1000} us")
-    std.sys.Stdio.eprintln("${script.lines.len()} lines, $chapters headings, starts at line ${script.first}")
-    for i in 0..script.lines.len() { std.sys.Stdio.write_out("${if i < script.first { "- " } else { "" }}${if script.lines[i].role == .Chapter { "# " } else { "" }}${script.line_text(i)}\n")? }
+    std.sys.Stdio.eprintln("${script.lines.len()} lines, $chapters headings, starts at line ${script.first}, ends before ${script.end}")
+    for i in 0..script.lines.len() { std.sys.Stdio.write_out("${if i < script.first || i >= script.end { "- " } else { "" }}${if script.lines[i].role == .Chapter { "# " } else { "" }}${script.line_text(i)}\n")? }
     0
 }
 
@@ -89,21 +89,21 @@ struct Work {
     runs: Vec<Run>
 }
 
-fn plan(reader: Reader, path: str, first: u64) -> Work needs { PdfKit, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed } {
+fn plan(reader: Reader, path: str, first: u64, end: u64) -> Work needs { PdfKit, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed } {
     let book = open_book(path, std.sys.Fs.read(path)?)?
     let script = clean(book)
-    if first < script.lines.len() { script.first = first }
+    script.bound(first, end)
     let pieces = cut(script)
     let runs = runs_of(script, pieces, reader.recipe())
     Work { book, script, pieces, runs }
 }
 
 /// The window's helper: speaks everything from run `from` on, then what comes before it.
-fn speak_book(reader: Reader, path: str, first: u64, from: u64, most: u64, parent: u64) -> u8
+fn speak_book(reader: Reader, path: str, first: u64, end: u64, from: u64, most: u64, parent: u64) -> u8
     needs { PdfKit, Speech, Studio, AudioFile, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed, Mute } {
     let library = Library.open()?
     library.reader = reader
-    let w = plan(reader, path, first)?
+    let w = plan(reader, path, first, end)?
     let order: Vec<Run> = []
     let n = w.runs.len()
     for i in 0..std.num.min(n, most) {
@@ -117,11 +117,11 @@ fn speak_book(reader: Reader, path: str, first: u64, from: u64, most: u64, paren
     0
 }
 
-fn export_book(reader: Reader, path: str, first: u64, to: str) -> u8
+fn export_book(reader: Reader, path: str, first: u64, end: u64, to: str) -> u8
     needs { PdfKit, std.sys.Env, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed, Mute } {
     let library = Library.open()?
     library.reader = reader
-    let w = plan(reader, path, first)?
+    let w = plan(reader, path, first, end)?
     let title = if w.book.title == "" { file_title(path) } else { w.book.title.clone() }
     export_m4b(reader, title, w.book.author, w.script, w.pieces, w.runs, library.audio(), to) catch {
         Unfinished { missing } => fail Mute { why: "$missing parts of the book are still being spoken." }

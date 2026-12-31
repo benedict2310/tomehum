@@ -13,6 +13,9 @@ pub struct Card {
     pub reader: Reader = .Fast
     /// Line where reading starts.
     pub first: u64 = 0
+    /// Line after the last one read, and how many lines the book had. Other rules for reading it give another number.
+    pub end: u64 = 0
+    pub lines: u64 = 0
     /// Piece being read, of how many. None before listening begins.
     pub piece: u64 = 0
     pub pieces: u64 = 0
@@ -42,7 +45,7 @@ pub fn Card.write(c: Card) -> str {
     let out = ""
     for s in [
         one_line(c.file), one_line(c.title), one_line(c.author), "${c.minutes}", c.reader.id(), "${c.first}", "${c.piece}"
-        "${c.pieces}", "${c.spoken}", "${c.runs}", c.sound.clone(), one_line(c.saved), c.saved_sound.clone()
+        "${c.pieces}", "${c.spoken}", "${c.runs}", c.sound.clone(), one_line(c.saved), c.saved_sound.clone(), "${c.end}", "${c.lines}"
     ] { out = "$out$s\n" }
     out
 }
@@ -55,6 +58,7 @@ pub fn Card.read(id: str, said: str) -> Option<Card> {
     .Some(Card {
         id: id.clone(), file: l[0].clone(), title: l[1].clone(), author: l[2].clone(), minutes: count(l[3]), reader: Reader.of(l[4])
         first: count(l[5]), piece: count(l[6]), pieces: count(l[7]), spoken: count(l[8]), runs: count(l[9]), sound: l[10].clone(), saved: l[11].clone(), saved_sound: l[12].clone()
+        end: count(l.get(13) ?? ""), lines: count(l.get(14) ?? "")
     })
 }
 

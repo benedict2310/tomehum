@@ -449,7 +449,8 @@ fn App.end_after(mut a: App, i: u64) needs { QueuePlayer, std.sys.Fs, std.sys.Pr
         a.begin(from)
         a.player.set_playing(playing && a.piece == from)
     } else {
-        // The audio made so far no longer makes up the book.
+        // The audio made so far no longer makes up the book, and a place counts from the start it was kept with.
+        if a.shelf.card.first != a.shelf.script.first { a.shelf.card.piece = 0 }
         a.shelf.card.first = a.shelf.script.first
         a.shelf.card.sound = ""
         a.shelf.card.spoken = 0

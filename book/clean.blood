@@ -662,7 +662,7 @@ fn find_end(s: Script) -> u64 {
         if !head && !turned { continue }
         if end is .Some(_) && !sold && line.place != .Aside {
             // A publisher's advert can call itself an appendix, but has no paragraphs.
-            let back = is_ending(low) || (turned && line.place == .Body && (names_chapter(low) || (line.role == .Prose && line.end - line.start >= TOLD) || told_after(s, i) > 0))
+            let back = is_ending(low) || (turned && line.place == .Body && (names_chapter(low) || told_after(s, i) > 0))
             if !back && !again {
                 if seen.contains(key) || (names_chapter(low) && opens_book(low)) { again = true } else { back = told_after(s, i) >= CHAPTER_SIZE }
             }

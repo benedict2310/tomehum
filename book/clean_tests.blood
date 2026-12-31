@@ -178,7 +178,7 @@ fn placed(kind: Kind, place: Place, text: str, mut b: Book) {
     b.shut(at, kind, place)
 }
 
-test "a last paragraph after the notes is read, and an advert is not" {
+test "one loose paragraph after the notes does not bring them back" {
     for last in [PROSE, "Follow us"] {
         let b = Book.new(4096)
         placed(.Heading, .Body, "Chapter 1", mut b)
@@ -186,7 +186,7 @@ test "a last paragraph after the notes is read, and an advert is not" {
         placed(.Paragraph, .Aside, "3. Ibid. $PROSE", mut b)
         placed(.Paragraph, .Body, last, mut b)
         let s = clean(b)
-        assert s.end == (if last == PROSE { 12 } else { 10 })
+        assert s.end == 10
     }
 }
 

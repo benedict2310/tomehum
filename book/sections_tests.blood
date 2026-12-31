@@ -147,3 +147,9 @@ test "decimals, hundreds and Greek letters take a power, and years do not" {
     assert b.block_text(0)? == "2.5\u{b3} + 100\u{b2} + \u{3b1}\u{b2}"
     assert b.block_text(1)? == "In 1914 the \u{3bb}\u{3cc}\u{3b3}\u{3bf} fell."
 }
+
+test "a numbered section or a year takes a note" {
+    let b = Book.new(256)
+    read_markup(mut b, "<p>Section 2.5<sup>3</sup> is from AD 1000<sup>2</sup> on. There are 100<sup>10</sup> ways.</p>")?
+    assert b.block_text(0)? == "Section 2.5 is from AD 1000 on. There are 100\u{b9}\u{2070} ways."
+}

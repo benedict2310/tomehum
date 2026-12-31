@@ -156,9 +156,16 @@ fn takes_power(s: [u8]) -> bool {
     let word = s[i..n]
     if word.len() == 0 { return false }
     if is_number(std.text.from_utf8_lossy(word)) {
-        if i > 0 && s[i - 1] == '.' { return i > 1 && s[i - 2] >= '0' && s[i - 2] <= '9' }
-        // A year or a count takes a note. A hundred or a thousand takes a power.
-        return word.len() < 3 || std.text.from_utf8_lossy(word).trim_matches("0") == "1"
+        let from = i
+        while from > 0 && (s[from - 1] == '.' || (s[from - 1] >= '0' && s[from - 1] <= '9')) { from -= 1 }
+        if from == i && word.len() < 3 { return true }
+        // A year or a count takes a note, and so do "Section 2.5" and "AD 1000".
+        if s[from] == '.' || (from == i && std.text.from_utf8_lossy(word).trim_matches("0") != "1") { return false }
+        let k = from
+        while k > 0 && s[k - 1] == ' ' { k -= 1 }
+        let end = k
+        while k > 0 && std.text.is_ascii_alpha(s[k - 1]) { k -= 1 }
+        return end - k < 2 || !(s[k] >= 'A' && s[k] <= 'Z')
     }
     for f in ["sin", "cos", "tan", "log"] { if word == std.bytes.of_str(f) { return true } }
     // The letter before may have an accent.

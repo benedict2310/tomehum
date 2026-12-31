@@ -1,43 +1,5 @@
-/// Speaks a book into small audio files on every core. A file's name comes from its words
-/// and voice, so finished ones are found again after quitting or moving the start.
+/// Speaks a book into small audio files on every core.
 namespace bloodbook
-
-/// Pieces in one file: about half a minute, so the first is ready quickly.
-const RUN: u64 = 4
-
-pub struct Run {
-    pub first: u64
-    pub end: u64
-    pub key: str
-}
-
-/// What the voice is given for a piece.
-pub fn words_of(script: Script, p: Piece) -> str { spoken(script.text.view_range(p.start, p.end), script.lines[p.line].role == .Chapter) }
-
-/// Groups pieces into files. A chapter always starts a new one, so moving the start
-/// only changes files up to the next chapter.
-pub fn runs_of(script: Script, pieces: Vec<Piece>, voice: str) -> Vec<Run> {
-    let out: Vec<Run> = []
-    let first: u64 = 0
-    while first < pieces.len() {
-        let end = first + 1
-        while end < pieces.len() && end - first < RUN {
-            let p = pieces[end]
-            if p.line != pieces[end - 1].line && script.lines[p.line].role == .Chapter { break }
-            end += 1
-        }
-        let h = std.hash.Blake3.new()
-        h.update(voice)
-        for i in first..end {
-            let p = pieces[i]
-            h.update([0, match p.rest { .Sentence => 1, .Paragraph => 2, .Chapter => 3 }])
-            h.update(words_of(script, p))
-        }
-        out.push(Run { first, end, key: short_hex(h.finish()) })
-        first = end
-    }
-    out
-}
 
 pub fn audio_path(folder: str, run: Run) -> str { "$folder/${run.key}.aac" }
 

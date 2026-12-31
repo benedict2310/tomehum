@@ -36,24 +36,6 @@ pub struct Span {
     count: u64
 }
 
-/// One printed line. `x` is its left edge, `y` its height above the page's bottom and `size`
-/// the height of its letters, in points.
-pub struct PrintLine {
-    pub page: u64
-    pub x: f64
-    pub y: f64
-    pub size: f64 = 10.0
-    pub text: str
-    /// The PDF's own bookmarks name this line.
-    pub named: bool = false
-    /// The bookmark above it names an index or the like.
-    pub aside: bool = false
-    /// The bookmark above it names the introduction, before any chapter.
-    pub opens: bool = false
-    /// In letters of equal width, as listings are.
-    pub mono: bool = false
-}
-
 /// Whether the letters of a line stand at even steps, as in a listing. `unit` to `next` is the line on its page.
 fn is_mono(page: bloodkit.Obj, unit: u64, next: u64) -> bool needs { PdfKit } {
     let steps = next - unit - 1
@@ -83,9 +65,6 @@ fn line_break(page: bloodkit.Obj, from: u64, end: u64, y: f64) -> u64 needs { Pd
     high
 }
 
-/// A bookmark: a title and the page it leads to.
-struct Bookmark { title: str, page: u64 }
-
 const PAGES_EACH: u64 = 24
 
 fn open_pdf(path: str) -> bloodkit.Obj needs { PdfKit } fails { Unreadable } {
@@ -108,9 +87,7 @@ pub fn read_pdf(path: str) -> Book needs { PdfKit, std.tasks.Tasks } fails { Unr
     let parts = std.tasks.par_map_dynamic(runs, 1) { first => read_pages(path, first, std.num.min(first + PAGES_EACH, pages)) }
     let lines: Vec<PrintLine> = []
     for part in move parts { for l in move part { lines.push(l) } }
-    if lines.len() == 0 { fail Unreadable { why: "This PDF is a scan: it holds pictures of pages, not text." } }
-    name_lines(mut lines, bookmarks(path))
-    lay_out(lines)
+    book_in_print(lines, bookmarks(path))?
 }
 
 fn bookmarks(path: str) -> Vec<Bookmark> needs { PdfKit } {
@@ -132,45 +109,6 @@ fn list_bookmarks(d: bloodkit.Obj, above: bloodkit.Obj, deep: u64, mut out: Vec<
         }
         if deep > 1 { list_bookmarks(d, o, deep - 1, mut out) }
     }
-}
-
-/// Finds each bookmark's title among the lines of its page. It may run over several, or lack the "Chapter 3" above it.
-fn name_lines(mut lines: Vec<PrintLine>, marks: Vec<Bookmark>) {
-    let starts: Map<u64, u64> = Map.new()
-    for i in 0..lines.len() { if !starts.contains(lines[i].page) { starts.insert(lines[i].page, i) } }
-    // Lines from here on belong to a section to leave out.
-    let from: Option<u64> = .None
-    let begun = false
-    for m in marks {
-        let .Some(first) = starts.lookup(m.page) else { continue }
-        let want = letters_key(m.title)
-        let bare = letters_key(m.title.trim_matches("0123456789. "))
-        let i = first
-        let done = false
-        let at = first
-        while i < lines.len() && lines[i].page == m.page && !done {
-            let said = ""
-            for k in i..std.num.min(i + 4, lines.len()) {
-                if lines[k].page != m.page { break }
-                said = "$said${lines[k].text}"
-                if said.len() > LONG { break }
-                let key = letters_key(said)
-                if bare != letters_key("") && (key == want || key == bare) {
-                    for j in i..k + 1 { lines[j].named = true }
-                    at = i
-                    done = true
-                    break
-                }
-            }
-            i += 1
-        }
-        let low = std.text.lower(m.title)
-        if done && !begun && (low.starts_with("introduction") || low.starts_with("prologue")) { lines[at].opens = true }
-        if low.starts_with("introduction") || names_chapter(low) { begun = true }
-        if from is .Some(k) { for j in k..std.num.max(k, at) { lines[j].aside = true } }
-        from = if is_aside(low) { .Some(at) } else { .None }
-    }
-    if from is .Some(k) { for j in k..lines.len() { lines[j].aside = true } }
 }
 
 fn count_pages(path: str) -> u64 needs { PdfKit } fails { Unreadable } {

@@ -1,0 +1,14 @@
+/// The part of Audibook that runs in a browser: it reads books, cuts them into pieces and puts audiobooks together.
+/// `web/build.sh` adds the files from `book/` to it.
+Package {
+    name: "bloodbook"
+    version: "0.1.0"
+    toolchain: "0.0.28"
+    deps: [
+        Dep { name: "xml", source: .Blood }
+        Dep { name: "zip", source: .Blood }
+        Dep { name: "html", source: .Blood }
+        Dep { name: "md", source: .Blood }
+    ]
+    ffi: Ffi { symbols: ["bb_*"] }
+}

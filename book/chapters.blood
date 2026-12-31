@@ -1,0 +1,46 @@
+/// The chapters of an audiobook.
+namespace bloodbook
+
+/// A chapter of the finished file, and the run it starts with.
+pub struct Opening { pub title: str, pub run: u64 }
+
+/// The chapters of a book. Headings with nothing between them are one: "1" and "Loomings" make "1. Loomings".
+/// A heading that names a chapter itself starts a new one, as "Chapter I" does under "Book One".
+pub fn openings(script: Script, pieces: Vec<Piece>, runs: Vec<Run>, title: str) -> Vec<Opening> {
+    let out: Vec<Opening> = []
+    // The line after the last heading.
+    let next: Option<u64> = .None
+    for r in 0..runs.len() {
+        let at = runs[r].first
+        let line = pieces[at].line
+        if script.lines[line].role != .Chapter {
+            if at == 0 { out.push(Opening { title: title.clone(), run: 0 }) }
+            continue
+        }
+        if at > 0 && pieces[at - 1].line == line { continue }
+        let said = script.line_text(line)
+        let low = std.text.lower(said).trim()
+        let n = out.len()
+        // What follows a bare number is its title. Elsewhere a long heading is told by its first word.
+        let titled = n > 0 && is_number(out[n - 1].title)
+        let opens = names_chapter(low) || (low.len() > SHORT && !titled && names_chapter(low.split_whitespace()[0]))
+        let fresh = opens || is_number(low) || (starts_numbered(low) && !titled)
+        if next == .Some(line) && !fresh && out[n - 1].title.len() + said.len() < MOST_NAME {
+            out[n - 1].title = "${out[n - 1].title}${joint(out[n - 1].title)}$said"
+        } else { out.push(Opening { title: said, run: r }) }
+        next = .Some(line + 1)
+    }
+    out
+}
+
+/// "2 Boats" and "2.1 Oars", but not under a bare number, which "180 Years" can follow.
+fn starts_numbered(s: [u8]) -> bool { s.len() > 0 && s[0] >= '0' && s[0] <= '9' }
+
+/// Longer names are cut off in players.
+const MOST_NAME: u64 = 120
+
+/// What goes between a heading and the one under it.
+fn joint(title: str) -> str {
+    let low = std.text.lower(title)
+    if ends_sentence(title) { " " } else if is_number(low) || is_roman(low) { ". " } else { ": " }
+}

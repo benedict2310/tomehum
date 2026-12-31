@@ -1,0 +1,144 @@
+/// What the page calls. Every answer goes into `out`; one that does not fit gives back minus its size instead.
+namespace bloodbook
+
+fn answer(said: [u8], mut out: [u8]) -> i64 {
+    if said.len() > out.len() { return 0 - said.len().to_i64() }
+    for i in 0..said.len() { out[i] = said[i] }
+    said.len().to_i64()
+}
+
+/// Fields are kept apart by tabs and rows by line ends, so neither may be in a field.
+fn field(s: str) -> str { std.text.replace(std.text.replace(std.text.replace(s, "\t", " "), "\n", " "), "\r", " ") }
+
+/// How many units `s` has in JavaScript, which counts in UTF-16.
+fn units(s: [u8]) -> u64 {
+    let n: u64 = 0
+    for b in s { if b & 0xC0 != 0x80 { n += if b >= 0xF0 { 2 } else { 1 } } }
+    n
+}
+
+/// Reads a book. `print` says that `data` is the lines of a PDF, as `read_print` takes them. `first` and `end` are the
+/// lines the reader chose to start with and end before; ones the book does not have leave its own.
+///
+/// The answer is rows. `book`: title, author, language, minutes, first and end line. `h` or `p`: a heading or paragraph.
+/// `say`: a piece's line, where in it the piece starts and ends, its silence in milliseconds, and the words for the voice.
+/// `run`: first and end piece and name of a file of audio. `chapter`: its first run and its name.
+@export("bb_read")
+pub fn bb_read(name: [u8], data: [u8], print: u32, first: u32, end: u32, voice: [u8], mut out: [u8]) -> i64 {
+    let said = provide { PdfKit.Missing, std.tasks.PoolTasks } {
+        read_rows(std.text.from_utf8_lossy(name), data, print != 0, first.to_u64(), end.to_u64(), std.text.from_utf8_lossy(voice)) catch {
+            Unreadable { why } => "error\t$why"
+        }
+    }
+    answer(std.bytes.of_str(said), mut out)
+}
+
+fn read_rows(name: str, data: [u8], print: bool, first: u64, end: u64, voice: str) -> str needs { PdfKit, std.tasks.Tasks } fails { Unreadable } {
+    let book = if print { read_print(std.text.from_utf8_lossy(data))? } else { open_book(name, data)? }
+    let script = clean(book)
+    script.bound(first, end)
+    let out = std.bytes.Bytes.with_capacity(script.text.len() * 2 + 4096)
+    let title = if book.title == "" { title_from(name) } else { book.title.clone() }
+    out.push_str("book\t${field(title)}\t${field(book.author)}\t${field(book.language)}\t${script.length() / (15 * 60)}\t${script.first}\t${script.end}\n")
+    for i in 0..script.lines.len() { out.push_str("${if script.lines[i].role == .Chapter { "h" } else { "p" }}\t${field(script.line_text(i))}\n") }
+    let pieces = cut(script)
+    for p in pieces {
+        let from = script.lines[p.line].start
+        let a = units(script.text.view_range(from, p.start))
+        let b = a + units(script.text.view_range(p.start, p.end))
+        out.push_str("say\t${p.line}\t$a\t$b\t${rest_samples(p.rest, 1000)}\t${field(words_of(script, p))}\n")
+    }
+    let runs = runs_of(script, pieces, voice)
+    for r in runs { out.push_str("run\t${r.first}\t${r.end}\t${r.key}\n") }
+    for c in openings(script, pieces, runs, title) { out.push_str("chapter\t${c.run}\t${field(c.title)}\n") }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn title_from(name: str) -> str {
+    let bytes: [u8] = name
+    let at = bytes.len()
+    while at > 0 && bytes[at - 1] != '.' { at -= 1 }
+    if at < 2 { name.clone() } else { std.text.from_utf8_lossy(bytes[0..at - 1]) }
+}
+
+/// The name of the book with this content, then its format, or nothing after the space for a file that is no book.
+@export("bb_name")
+pub fn bb_name(name: [u8], data: [u8], mut out: [u8]) -> i64 {
+    answer(std.bytes.of_str("${book_id(data)} ${format_of(std.text.from_utf8_lossy(name), data)}"), mut out)
+}
+
+/// Every picture that may be the cover, likeliest first. Each has its length in four bytes, highest first, before it.
+@export("bb_covers")
+pub fn bb_covers(name: [u8], data: [u8], mut out: [u8]) -> i64 {
+    let all = std.bytes.Bytes.new()
+    provide { std.sys.MemFs } {
+        let _ = cover_of(std.text.from_utf8_lossy(name), data) { found =>
+            put(mut all, found.len(), 4)
+            all.push_bytes(found)
+            false
+        }
+    }
+    answer(all.view_of(), mut out)
+}
+
+@export("bb_cover_shape")
+pub fn bb_cover_shape(w: u32, h: u32) -> u32 { if has_cover_shape(w.to_u64(), h.to_u64()) { 1 } else { 0 } }
+
+/// Whether page one of a PDF is its cover. `few` is the page at 40 by 60 pixels.
+@export("bb_cover_page")
+pub fn bb_cover_page(said: u32, few: [u8]) -> u32 { if looks_like_cover(said.to_u64(), few) { 1 } else { 0 } }
+
+/// A name for the audiobook's file.
+@export("bb_file_name")
+pub fn bb_file_name(title: [u8], mut out: [u8]) -> i64 { answer(std.bytes.of_str(file_name(std.text.from_utf8_lossy(title))), mut out) }
+
+/// What goes around the packets of an MPEG-4 file: the length of the part before them in four bytes, that part, and the
+/// part after them. `sizes` has four bytes for each packet, highest first. `said` is rows: `title`, `author`, `rate` and
+/// `kind`, `aac` or `opus`; `chunk` with a number of packets that lie together, and `mark` with the packet a chapter starts at and its name.
+@export("bb_wrap")
+pub fn bb_wrap(said: [u8], cover: [u8], sizes: [u8], mut out: [u8]) -> i64 {
+    let tape = Tape { title: "", author: "", cover: cover.to_vec(), rate: 48000, sizes: [], chunks: [], marks: [] }
+    let sound: u64 = 0
+    for i in 0..sizes.len() / 4 {
+        let n = sizes[i * 4].to_u64() << 24 | sizes[i * 4 + 1].to_u64() << 16 | sizes[i * 4 + 2].to_u64() << 8 | sizes[i * 4 + 3].to_u64()
+        tape.sizes.push(n.to_u32())
+        sound += n
+    }
+    let head = m4b_head()
+    let body = head.len()
+    let at = body + 16
+    let k: u64 = 0
+    for row in std.text.split(std.text.from_utf8_lossy(said), "\n") {
+        let f = std.text.split(row, "\t")
+        if f.len() < 2 { continue }
+        if f[0] == "title" { tape.title = f[1].clone() }
+        if f[0] == "author" { tape.author = f[1].clone() }
+        if f[0] == "rate" { tape.rate = whole(f[1]) }
+        if f[0] == "kind" { tape.opus = f[1] == "opus" }
+        if f[0] == "chunk" {
+            let n = std.num.min(whole(f[1]), tape.sizes.len() - k)
+            tape.chunks.push(Chunk { offset: at, packets: n })
+            for j in k..k + n { at += tape.sizes[j].to_u64() }
+            k += n
+        }
+        if f[0] == "mark" && f.len() == 3 { tape.marks.push(Mark { title: f[2].clone(), start: whole(f[1]) }) }
+    }
+    let tail = std.bytes.Bytes.new()
+    at = body + 16 + sound
+    for i in 0..tape.marks.len() {
+        let s = mark_sample(tape.marks[i].title)
+        tape.marks[i].offset = at
+        tape.marks[i].size = s.len()
+        at += s.len()
+        tail.push_bytes(s.view_of())
+    }
+    put(mut head, 1, 4)
+    head.push_str("mdat")
+    put(mut head, at - body, 8)
+    let all = std.bytes.Bytes.new()
+    put(mut all, head.len(), 4)
+    all.push_bytes(head.view_of())
+    all.push_bytes(tail.view_of())
+    all.push_bytes(m4b_index(tape).view_of())
+    answer(all.view_of(), mut out)
+}

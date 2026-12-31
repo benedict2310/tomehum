@@ -1,7 +1,9 @@
-/// The index of an MPEG-4 audiobook: one AAC track, and a text track naming its chapters.
+/// The index of an MPEG-4 audiobook: one AAC or Opus track, and a text track naming its chapters.
 namespace bloodbook
 
-pub const PACKET: u64 = 1024
+/// Samples in a packet of AAC, and in one of Opus, whose clock always counts 48,000 a second.
+const PACKET: u64 = 1024
+const OPUS_PACKET: u64 = 960
 
 /// One run of packets that lie together in the file.
 @derive(Copy)
@@ -24,6 +26,8 @@ pub struct Tape {
     /// A JPEG, or nothing.
     pub cover: Vec<u8> = []
     pub rate: u64
+    /// Browsers that can't make AAC make this instead.
+    pub opus: bool = false
     /// Bytes of each packet.
     pub sizes: Vec<u32>
     pub chunks: Vec<Chunk>
@@ -132,24 +136,38 @@ fn data_here(mut out: std.bytes.Bytes) {
     shut(mut out, at)
 }
 
-fn aac_entry(mut out: std.bytes.Bytes, rate: u64) {
+fn sound_entry(mut out: std.bytes.Bytes, t: Tape) {
     let d = full_box(mut out, "stsd", 0, 0)
     put(mut out, 1, 4)
-    let e = box(mut out, "mp4a")
+    let e = box(mut out, if t.opus { "Opus" } else { "mp4a" })
     zeros(mut out, 6)
     put(mut out, 1, 2)
     zeros(mut out, 8)
     put(mut out, 1, 2)
     put(mut out, 16, 2)
     put(mut out, 0, 4)
-    put(mut out, rate << 16, 4)
-    let s = full_box(mut out, "esds", 0, 0)
-    // Stream descriptor, decoder settings (AAC-LC, mono, at 44.1 or 24 kHz) and the sync layer note.
-    let head: [u8; 27] = [3, 25, 0, 2, 0, 4, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0x7D, 0, 0, 0, 0x7D, 0, 5, 2, if rate == 44100 { 0x12 } else { 0x13 }, 0x08, 6, 1, 2]
-    for b in head { out.push_byte(b) }
-    shut(mut out, s)
+    put(mut out, t.rate << 16, 4)
+    if t.opus { opus_setup(mut out) } else { aac_setup(mut out, t.rate) }
     shut(mut out, e)
     shut(mut out, d)
+}
+
+/// One channel, 312 samples to skip at the start, made from 24 kHz.
+fn opus_setup(mut out: std.bytes.Bytes) {
+    let at = box(mut out, "dOps")
+    for b in [0u8, 1, 1, 56, 0, 0, 0x5D, 0xC0, 0, 0, 0] { out.push_byte(b) }
+    shut(mut out, at)
+}
+
+fn aac_setup(mut out: std.bytes.Bytes, rate: u64) {
+    let s = full_box(mut out, "esds", 0, 0)
+    // AAC-LC, one channel, and the number MPEG-4 gives the rate.
+    let pitch: u64 = match rate { 48000 => 3, 44100 => 4, _ => 6 }
+    let kind = 2 << 11 | pitch << 7 | 1 << 3
+    // Stream descriptor, decoder settings and the sync layer note.
+    let head: [u8; 27] = [3, 25, 0, 2, 0, 4, 17, 0x40, 0x15, 0, 0, 0, 0, 0, 0x7D, 0, 0, 0, 0x7D, 0, 5, 2, (kind >> 8).to_u8(), (kind & 0xFF).to_u8(), 6, 1, 2]
+    for b in head { out.push_byte(b) }
+    shut(mut out, s)
 }
 
 fn audio_track(mut out: std.bytes.Bytes, t: Tape, ms: u64) {
@@ -163,18 +181,18 @@ fn audio_track(mut out: std.bytes.Bytes, t: Tape, ms: u64) {
         shut(mut out, r)
     }
     let mdia = box(mut out, "mdia")
-    media_head(mut out, t.rate, t.sizes.len() * PACKET, "soun")
+    media_head(mut out, t.rate, t.sizes.len() * t.packet(), "soun")
     let minf = box(mut out, "minf")
     let smhd = full_box(mut out, "smhd", 0, 0)
     put(mut out, 0, 4)
     shut(mut out, smhd)
     data_here(mut out)
     let stbl = box(mut out, "stbl")
-    aac_entry(mut out, t.rate)
+    sound_entry(mut out, t)
     let stts = full_box(mut out, "stts", 0, 0)
     put(mut out, 1, 4)
     put(mut out, t.sizes.len(), 4)
-    put(mut out, PACKET, 4)
+    put(mut out, t.packet(), 4)
     shut(mut out, stts)
     let stsc = full_box(mut out, "stsc", 0, 0)
     put(mut out, t.chunks.len(), 4)
@@ -199,7 +217,9 @@ fn audio_track(mut out: std.bytes.Bytes, t: Tape, ms: u64) {
     shut(mut out, trak)
 }
 
-fn packets_ms(t: Tape, packets: u64) -> u64 { packets * PACKET * 1000 / t.rate }
+fn Tape.packet(t: Tape) -> u64 { if t.opus { OPUS_PACKET } else { PACKET } }
+
+fn packets_ms(t: Tape, packets: u64) -> u64 { packets * t.packet() * 1000 / t.rate }
 
 fn mark_track(mut out: std.bytes.Bytes, t: Tape, ms: u64) {
     let trak = box(mut out, "trak")

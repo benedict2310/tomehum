@@ -1,0 +1,29 @@
+/// A browser has no PDFKit. The page reads PDFs with PDF.js and hands over what is printed on them.
+namespace bloodbook
+
+pub service PdfKit { fn here() -> bool }
+pub layer PdfKit.Missing: PdfKit { fn here() -> bool { false } }
+
+pub fn read_pdf(_path: str) -> Book needs { PdfKit } fails { Unreadable } {
+    fail Unreadable { why: "This PDF can't be opened." }
+}
+
+/// The printed lines of a PDF as text: `line`, its page, x, y, height, 1 for letters of equal width, and the words,
+/// with a tab between each. Bookmarks follow as `mark`, page and title.
+pub fn read_print(said: str) -> Book fails { Unreadable } {
+    let lines: Vec<PrintLine> = []
+    let marks: Vec<Bookmark> = []
+    for row in std.text.split(said, "\n") {
+        let f = std.text.split(row, "\t")
+        if f.len() == 7 && f[0] == "line" {
+            lines.push(PrintLine {
+                page: whole(f[1]), x: decimal(f[2]), y: decimal(f[3]), size: decimal(f[4]), mono: f[5] == "1", text: f[6].clone()
+            })
+        }
+        if f.len() == 3 && f[0] == "mark" { marks.push(Bookmark { title: f[2].clone(), page: whole(f[1]) }) }
+    }
+    book_in_print(lines, marks)?
+}
+
+fn whole(s: str) -> u64 { std.num.parse_u64(s) catch { _ => 0 } }
+fn decimal(s: str) -> f64 { std.num.parse_f64(s) catch { _ => 0.0 } }

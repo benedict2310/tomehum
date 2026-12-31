@@ -22,7 +22,7 @@ Package {
             "setTitleVisibility:", "setReleasedWhenClosed:", "setContentMinSize:", "center", "makeKeyAndOrderFront:",
             "contentView", "contentLayoutRect", "setWantsLayer:", "setLayer:", "frame", "backingScaleFactor", "windowNumber",
             "isVisible", "isMiniaturized", "occlusionState", "mouseLocationOutsideOfEventStream", "pressedMouseButtons", "NSEvent",
-            "nextEventMatchingMask:untilDate:inMode:dequeue:", "sendEvent:", "type", "keyCode", "modifierFlags",
+            "nextEventMatchingMask:untilDate:inMode:dequeue:", "sendEvent:", "type", "keyCode", "scrollingDeltaY", "hasPreciseScrollingDeltas", "modifierFlags",
             "setMainMenu:", "addItem:", "setSubmenu:", "initWithTitle:action:keyEquivalent:",
             "sel_registerName", "objc_retain", "objc_release",
             // Letters

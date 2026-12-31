@@ -64,6 +64,8 @@ pub extern service Mac {
     fn next_event(app: Obj, mask: u64, until: Option<Obj>, mode: Obj, take: bool) -> Option<Obj>
     @objc("sendEvent:") fn send_event(app: Obj, e: Obj)
     @objc("type") fn event_type(e: Obj) -> u64
+    @objc("scrollingDeltaY") fn scroll_y(e: Obj) -> f64
+    @objc("hasPreciseScrollingDeltas") fn precise(e: Obj) -> bool
     @objc("keyCode") fn key(e: Obj) -> u16
     @objc("modifierFlags") fn modifiers(e: Obj) -> u64
 }

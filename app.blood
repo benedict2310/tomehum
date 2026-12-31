@@ -40,7 +40,8 @@ struct App {
     problem: str = ""
     /// The first line shown in the list.
     top: u64 = 0
-    down: bool = false
+    /// Points of line `top` already scrolled past.
+    slide: f32 = 0.0
     quads: Vec<bloodkit.Quad>
 }
 
@@ -54,6 +55,7 @@ fn App.open(mut a: App, path: str) needs { std.sys.Fs } {
         // About 15 letters a second is an unhurried reading pace.
         let minutes = script.text.len() / (15 * 60)
         a.top = script.first
+        a.slide = 0.0
         a.loaded = true
         a.shelf = Shelf {
             title: if book.title == "" { name } else { book.title.clone() }
@@ -65,6 +67,16 @@ fn App.open(mut a: App, path: str) needs { std.sys.Fs } {
         Unreadable { why } => a.problem = why
         std.sys.IoError { .. } => a.problem = "This file can't be opened."
     }
+}
+
+/// Moves the list by `by` points, keeping its last page in view.
+fn App.scroll(mut a: App, by: f32, height: f32) {
+    let shown = std.num.max((height - LIST_TOP) / ROW, 1.0).to_u64()
+    let last = a.shelf.script.lines.len().saturating_sub(shown).to_f64() * ROW.to_f64()
+    let at = a.top.to_f64() * ROW.to_f64() + a.slide.to_f64() - by.to_f64()
+    let held = std.num.min(std.num.max(at, 0.0), last)
+    a.top = (held / ROW.to_f64()).to_u64()
+    a.slide = (held - a.top.to_f64() * ROW.to_f64()).to_f32()
 }
 
 fn solid(x: f32, y: f32, w: f32, h: f32, radius: f32, ink: bloodkit.Ink) -> bloodkit.Quad {
@@ -94,9 +106,15 @@ fn App.draw(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
         let by = if a.shelf.author == "" { length } else { "${a.shelf.author}  \u{b7}  $length" }
         let _ = gpu.write(mut a.quads, by, 13.0, false, LEFT, 102.0, QUIET)?
         let _ = gpu.write(mut a.quads, "Reading starts at the marked line. Click another line to start there.", 12.0, false, LEFT, 134.0, QUIET)?
-        let y = LIST_TOP
+        let y = LIST_TOP - a.slide
         let i = a.top
-        while i < a.shelf.script.lines.len() && y + ROW < f.height {
+        while i < a.shelf.script.lines.len() && y < f.height {
+            // The header has no backing, so a row sliding under it is left out.
+            if y < LIST_TOP - ROW * 0.5 {
+                y += ROW
+                i += 1
+                continue
+            }
             let hot = f.cursor_y >= y && f.cursor_y < y + ROW && f.cursor_x >= 0.0 && f.cursor_x <= f.width
             if hot && clicked { a.shelf.script.first = i }
             if hot { a.quads.push(solid(LEFT - 14.0, y, f.width - 2.0 * LEFT + 28.0, ROW, 8.0, FAINT)) }
@@ -140,8 +158,8 @@ pub fn show(path: str, limit: Option<u64>) -> u8
         bloodkit.run_window(WINDOW, limit, mut gpu) { g, _stats, frame, mouse, _dt =>
             let over = g.dragged is .Over
             if g.dragged is .Dropped { path } { app.open(path) }
-            let clicked = mouse == .Pressed && !app.down
-            app.down = mouse == .Pressed
+            let clicked = g.touch.clicks > 0 && mouse != .Away
+            app.scroll(g.touch.scroll, frame.height)
             let f = bloodkit.Frame { pull: if over { 1.0 } else { 0.0 }, ..frame }
             app.draw(mut g, f, clicked) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("bloodbook: $why") }
             g.draw(f, app.quads) { _encoder, _slot => () }

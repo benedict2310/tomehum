@@ -72,6 +72,7 @@ pub struct Gpu {
     lines: Lines
     /// The file drag over the window this frame.
     pub dragged: Dragged = .No
+    pub touch: Touch = Touch {}
     /// Points the platform covers at each edge: a title bar, a notch or a home indicator.
     pub safe: Insets = Insets {}
     /// Set by the first `resize`.

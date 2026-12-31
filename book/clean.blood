@@ -464,13 +464,18 @@ fn after_contents(s: Script) -> u64 {
 
 fn reads_as_prose(s: Script, at: u64) -> bool {
     let told: u64 = 0
+    let seen: u64 = 0
     for i in at + 1..std.num.min(at + 12, s.lines.len()) {
         let line = s.lines[i]
-        if line.role == .Chapter { continue }
+        if line.role == .Chapter {
+            if seen > 0 { break }
+            continue
+        }
+        seen += 1
         if line.end - line.start >= TOLD { return true }
         if line.end - line.start >= SPOKEN && ends_sentence(s.text.view_range(line.start, line.end)) { told += 1 }
     }
-    told >= 3
+    told >= 3 && told * 2 >= seen
 }
 
 /// Verse and plays have no long lines to tell a chapter from its contents entry.

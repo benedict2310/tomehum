@@ -183,6 +183,29 @@ fn scalar(b: [u8]) -> u32 {
     v
 }
 
+/// `s` without the raised digits at its end.
+fn powered(s: [u8]) -> [u8] {
+    let n = s.len()
+    loop {
+        if n > 1 && s[n - 2] == 0xC2 && (s[n - 1] == 0xB9 || s[n - 1] == 0xB2 || s[n - 1] == 0xB3) { n -= 2 }
+        else if n > 2 && s[n - 3] == 0xE2 && s[n - 2] == 0x81 && s[n - 1] >= 0xB0 && s[n - 1] <= 0xB9 { n -= 3 }
+        else { return s[0..n] }
+    }
+}
+
+/// Whether the sign from `i` to `end` stands between two values, as in "x < 3".
+fn relates(raw: [u8], i: u64, end: u64) -> bool {
+    let a = i
+    while a > 0 && raw[a - 1] == ' ' { a -= 1 }
+    let b = end
+    while b < raw.len() && raw[b] == ' ' { b += 1 }
+    if a == 0 || b >= raw.len() { return false }
+    // Two of them are quotes or arrows.
+    let left = raw[a - 1]
+    let right = raw[b]
+    (std.text.is_ascii_alnum(left) || left == ')' || left >= 0x80 && left < 0xC0) && (std.text.is_ascii_alnum(right) || right == '-' || right == '(' || (right >= 0xCE && right <= 0xCF)) 
+}
+
 /// Copies `raw` without marks a narrator would not say.
 fn speakable(mut out: std.bytes.Bytes, raw: [u8]) {
     let start = out.len()
@@ -200,6 +223,13 @@ fn speakable(mut out: std.bytes.Bytes, raw: [u8]) {
             }
         }
         if c < 0x80 {
+            if (c == '<' || c == '>') && relates(raw, i, i + 1) {
+                push_space(mut out, start)
+                out.push_byte(c)
+                push_space(mut out, start)
+                i += 1
+                continue
+            }
             match c {
                 '_' | '#' | '|' | '~' | '^' | '\\' | '<' | '>' | '{' | '}' | '[' | ']' | '`' => ()
                 ' ' | '\t' | '\n' | '\r' => push_space(mut out, start)
@@ -221,7 +251,12 @@ fn speakable(mut out: std.bytes.Bytes, raw: [u8]) {
         match code {
             0xA0 | 0x202F | 0x2028 | 0x2029 | 0x3000 => push_space(mut out, start)
             0xAD | 0xFEFF | 0xFFFD | 0xA9 | 0xAE | 0x2122 | 0xB6 | 0xA7 | 0x2020 | 0x2021 | 0x2022 => ()
-            0xB9 | 0xB2 | 0xB3 => ()
+            0xB9 | 0xB2 | 0xB3 => if takes_power(powered(raw[0..i])) { out.push_bytes(raw[i..i + width]) }
+            0x2264 | 0x2265 | 0x2260 | 0x2248 => if relates(raw, i, i + width) {
+                push_space(mut out, start)
+                out.push_bytes(raw[i..i + width])
+                push_space(mut out, start)
+            }
             0xFB00 => out.push_str("ff")
             0xFB01 => out.push_str("fi")
             0xFB02 => out.push_str("fl")
@@ -230,7 +265,7 @@ fn speakable(mut out: std.bytes.Bytes, raw: [u8]) {
             _ => {
                 let hidden = (code >= 0x200B && code <= 0x200F) || (code >= 0x202A && code <= 0x202E)
                 let ornament = (code >= 0x2190 && code <= 0x2BFF) || (code >= 0xE000 && code <= 0xF8FF)
-                let raised = code >= 0x2070 && code <= 0x2079
+                let raised = code >= 0x2070 && code <= 0x2079 && !takes_power(powered(raw[0..i]))
                 if !hidden && !ornament && !raised { out.push_bytes(raw[i..i + width]) }
             }
         }

@@ -494,7 +494,7 @@ fn App.change_voice(mut a: App) needs { QueuePlayer, std.sys.Fs, std.sys.Process
 fn App.show_audio(mut a: App, card: Card) needs { PdfKit, QueuePlayer, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if a.busy(.Export) { return }
     try {
-        if card.saved != "" && card.saved_sound == card.sound && std.sys.Fs.exists(card.saved)? {
+        if card.saved != "" && card.saved_sound == as_saved(card.sound) && std.sys.Fs.exists(card.saved)? {
             a.helpers.push(a.library.reveal(card.saved)?)
             a.errands.push(.Show)
             return
@@ -519,7 +519,7 @@ fn App.saved(mut a: App) needs { std.sys.Fs, std.sys.Process } {
     let found: Option<Card> = if open { .Some(a.shelf.card.clone()) } else { a.library.card(a.saving.id) }
     let .Some(card) = found else { return }
     card.saved = a.saving.to.clone()
-    card.saved_sound = a.saving.sound.clone()
+    card.saved_sound = as_saved(a.saving.sound)
     a.library.claim(card.id, card.saved)
     if !open && a.shelf.card.saved == card.saved { a.shelf.card.saved = "" }
     a.library.keep_card(card) catch { std.sys.IoError { .. } => () }

@@ -3,6 +3,51 @@ namespace bloodbook
 
 pub struct Unfinished { pub missing: u64 }
 
+/// What a saved file was made of: its audio and the way files are put together, which this number counts.
+/// A file made another way is saved again.
+pub fn as_saved(sound: str) -> str { "$sound-2" }
+
+/// A chapter of the finished file, and the run it starts with.
+pub struct Opening { pub title: str, pub run: u64 }
+
+/// The chapters of a book. Headings with nothing between them are one: "1" and "Loomings" make "1. Loomings".
+/// A heading that names a chapter itself starts a new one, as "Chapter I" does under "Book One".
+pub fn openings(script: Script, pieces: Vec<Piece>, runs: Vec<Run>, title: str) -> Vec<Opening> {
+    let out: Vec<Opening> = []
+    // The line after the last heading.
+    let next: Option<u64> = .None
+    for r in 0..runs.len() {
+        let at = runs[r].first
+        let line = pieces[at].line
+        if script.lines[line].role != .Chapter {
+            if at == 0 { out.push(Opening { title: title.clone(), run: 0 }) }
+            continue
+        }
+        if at > 0 && pieces[at - 1].line == line { continue }
+        let said = script.line_text(line)
+        let low = std.text.lower(said).trim()
+        let n = out.len()
+        let fresh = names_chapter(low) || is_number(low) || (starts_numbered(low) && !(n > 0 && is_number(out[n - 1].title)))
+        if next == .Some(line) && !fresh && out[n - 1].title.len() + said.len() < MOST_NAME {
+            out[n - 1].title = "${out[n - 1].title}${joint(out[n - 1].title)}$said"
+        } else { out.push(Opening { title: said, run: r }) }
+        next = .Some(line + 1)
+    }
+    out
+}
+
+/// "2 Boats" and "2.1 Oars", but not under a bare number, which "180 Years" can follow.
+fn starts_numbered(s: [u8]) -> bool { s.len() > 0 && s[0] >= '0' && s[0] <= '9' }
+
+/// Longer names are cut off in players.
+const MOST_NAME: u64 = 120
+
+/// What goes between a heading and the one under it.
+fn joint(title: str) -> str {
+    let low = std.text.lower(title)
+    if ends_sentence(title) { " " } else if is_number(low) || is_roman(low) { ". " } else { ": " }
+}
+
 /// Streams the audio of `runs` from `folder` to `to`. The file appears only once it is complete.
 pub fn export_m4b(reader: Reader, title: str, author: str, script: Script, pieces: Vec<Piece>, runs: Vec<Run>, folder: str, to: str)
     needs { std.sys.Fs } fails { std.sys.IoError, Unfinished } {
@@ -22,14 +67,11 @@ pub fn export_m4b(reader: Reader, title: str, author: str, script: Script, piece
     std.sys.Fs.write_all(fd, long)?
     let at = body + 16
     let sound = std.bytes.Bytes.new()
-    for run in runs {
-        let line = pieces[run.first].line
-        let opens = run.first == 0 || pieces[run.first - 1].line != line
-        if script.lines[line].role == .Chapter && opens {
-            tape.marks.push(Mark { title: script.line_text(line), start: tape.sizes.len() })
-        } else if run.first == 0 {
-            tape.marks.push(Mark { title: title.clone(), start: 0 })
-        }
+    let chapters = openings(script, pieces, runs, title)
+    for i in 0..runs.len() {
+        let run = runs[i]
+        let n = tape.marks.len()
+        if n < chapters.len() && chapters[n].run == i { tape.marks.push(Mark { title: chapters[n].title.clone(), start: tape.sizes.len() }) }
         let data = std.sys.Fs.read(audio_path(folder, run))?
         sound.clear()
         let packets = adts_packets(data)

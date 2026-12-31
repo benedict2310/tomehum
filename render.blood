@@ -120,8 +120,52 @@ fn said_fast(mut v: Voice, words: str) -> Result<Vec<f32>, Mute> needs { Speech 
 }
 
 fn said_rich(v: RichVoice, words: str) -> Result<Vec<f32>, Mute> needs { Studio } {
-    let pcm = v.speak(words, 7) catch { Mute { why } => return .Err(Mute { why }) }
-    .Ok(pcm)
+    full_take(words, Reader.Rich.rate().to_u64()) { seed =>
+        let pcm = v.speak(words, seed) catch { Mute { why } => return .Err(Mute { why }) }
+        .Ok(pcm)
+    }
+}
+
+/// The rich voice sometimes leaves words out, and another seed brings them back.
+const TAKES: u64 = 3
+/// Milliseconds of sound per letter. The rich voice took 41 to 69 on 100 pieces of War and Peace,
+/// so less than this means missing text. A gap of a few words in a long piece still passes.
+const QUICKEST: u64 = 40
+
+/// Milliseconds of `pcm` that are not silence.
+fn sounding(pcm: Vec<f32>, rate: u64) -> u64 {
+    let step = rate / 100
+    let out: u64 = 0
+    let i: u64 = 0
+    while i + step <= pcm.len() {
+        let peak: f32 = 0.0
+        for k in i..i + step { peak = std.num.max(peak, std.f32.abs(pcm[k])) }
+        if peak > 0.01 { out += 10 }
+        i += step
+    }
+    out
+}
+
+/// The first take long enough for its words, or the longest of `TAKES`.
+pub fn full_take(words: str, rate: u64, say: |u64| -> Result<Vec<f32>, Mute>) -> Result<Vec<f32>, Mute> {
+    let letters: u64 = 0
+    let bytes: [u8] = words
+    for c in bytes { if c < 128 || c >= 192 { letters += 1 } }
+    let best: Vec<f32> = []
+    let longest: u64 = 0
+    for n in 0..TAKES {
+        let pcm = match say(7 + n) {
+            .Ok(x) => x
+            .Err(e) => return .Err(e)
+        }
+        let long = sounding(pcm, rate)
+        if n == 0 || long > longest {
+            best = pcm
+            longest = long
+        }
+        if longest >= letters * QUICKEST { break }
+    }
+    .Ok(best)
 }
 
 fn closed() -> Mute { Mute { why: "Bloodbook was closed." } }

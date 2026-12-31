@@ -13,6 +13,6 @@ for f in config.json tokenizer.json default-voice.safetensors model.q8.gguf; do
     curl -fsSL -o "$voice/$f.part" "https://huggingface.co/gradium/phonon-31m-en/resolve/92741c5b07d085ff840e26fea8ce43110b87852f/$f"
     mv "$voice/$f.part" "$voice/$f"
 done
-blood test voice_tests.blood kit/*_tests.blood book/*_tests.blood
+blood test *_tests.blood kit/*_tests.blood book/*_tests.blood
 # Last, because it fails on seven definitions in Blood's own objc package (see BloodKit's AGENTS.md).
 blood lint $files

@@ -94,7 +94,7 @@ fn plan(reader: Reader, path: str, first: u64) -> Work needs { PdfKit, std.sys.F
     let script = clean(book)
     if first < script.lines.len() { script.first = first }
     let pieces = cut(script)
-    let runs = runs_of(script, pieces, reader.id())
+    let runs = runs_of(script, pieces, reader.recipe())
     Work { book, script, pieces, runs }
 }
 

@@ -49,6 +49,11 @@ pub const RATE: i32 = 24000
 pub enum Reader { Fast, Rich }
 
 pub fn Reader.id(r: Reader) -> str { match r { .Fast => "phonon-31m-en", .Rich => "zonos3-mini-rupert" } }
+/// Names finished audio. It changes when a voice is spoken differently, so older files are not reused.
+pub fn Reader.recipe(r: Reader) -> str {
+    match r { .Fast => r.id(), .Rich => "${r.id()} checked" }
+}
+
 pub fn Reader.rate(r: Reader) -> i32 { match r { .Fast => RATE, .Rich => 44100 } }
 pub fn Reader.of(id: str) -> Reader { if id == Reader.Rich.id() { .Rich } else { .Fast } }
 pub fn Reader.other(r: Reader) -> Reader { match r { .Fast => .Rich, .Rich => .Fast } }

@@ -157,7 +157,7 @@ fn App.stop(mut a: App, what: Errand) needs { std.sys.Process } {
 /// Starts reading at a piece, with the rest spoken behind it.
 fn App.begin(mut a: App, piece: u64) needs { QueuePlayer, std.sys.Fs, std.sys.Process } {
     a.pieces = cut(a.shelf.script)
-    a.runs = runs_of(a.shelf.script, a.pieces, a.library.reader.id())
+    a.runs = runs_of(a.shelf.script, a.pieces, a.library.reader.recipe())
     a.ready = Vec.filled(a.runs.len(), false)
     a.spoken = 0
     a.begun = true

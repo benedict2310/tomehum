@@ -15,6 +15,8 @@ English only so far. Copy-protected books and scanned PDFs can't be read.
 | Fast: [Phonon 31M](https://huggingface.co/gradium/phonon-31m-en) | 65 MB | 15 minutes | Apache 2.0 |
 | Rich: [ZONOS3-Mini](https://huggingface.co/Zyphra/ZONOS3-Mini) | 1.2 GB | about 10 hours (estimated) | Apache 2.0 |
 
+The rich voice sometimes leaves words out. A piece whose audio is too short for its text is spoken again, but a gap of a few words can still get through.
+
 ## Build
 
 Needs an Apple silicon Mac with macOS 15, Xcode's command line tools, Blood 0.0.28, Rust and CMake.

@@ -449,6 +449,11 @@ fn App.end_after(mut a: App, i: u64) needs { QueuePlayer, std.sys.Fs, std.sys.Pr
         a.begin(from)
         a.player.set_playing(playing && a.piece == from)
     } else {
+        // The audio made so far no longer makes up the book.
+        a.shelf.card.first = a.shelf.script.first
+        a.shelf.card.sound = ""
+        a.shelf.card.spoken = 0
+        a.shelf.card.runs = 0
         a.library.keep_card(a.shelf.card) catch { std.sys.IoError { .. } => a.note = "The end could not be saved." }
     }
 }

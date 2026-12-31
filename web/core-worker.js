@@ -6,7 +6,9 @@ const text = (s) => coder.encode(s);
 const NONE = 0xffffffff;
 
 const load = async () => {
-  const { instance } = await WebAssembly.instantiateStreaming(fetch(new URL('./book.wasm', import.meta.url)), {});
+  // Not streamed, since some servers send the file under a type that streaming refuses.
+  const file = await fetch(new URL('./book.wasm', import.meta.url));
+  const { instance } = await WebAssembly.instantiate(await file.arrayBuffer(), {});
   instance.exports.__wasm_call_ctors?.();
   return instance.exports;
 };

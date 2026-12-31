@@ -129,3 +129,9 @@ test "small Roman numbers are chapters when they begin at one" {
     assert from_lines("i\n\n$PROSE A.\n\nii\n\n$PROSE B.\n\niii\n\n$PROSE C.").lines.len() == 6
     assert from_lines("ix\n\n$PROSE A.\n\nx\n\n$PROSE B.").lines.len() == 3
 }
+
+test "verse under small Roman numbers stays" {
+    let text = ""
+    for n in ["i", "ii", "iii", "iv", "v", "vi"] { text = "$text$n\n\nThe tide of night $n\n\n" }
+    assert from_lines(text).lines.len() == 12
+}

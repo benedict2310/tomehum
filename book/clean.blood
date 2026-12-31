@@ -285,6 +285,8 @@ fn drop_contents(mut s: Script, book: Book, known: Map<u64, Echo>, run: u64, end
     let all = book.text.view_of()
     let n = s.lines.len()
     let heads: u64 = 0
+    // Whether any entry stands elsewhere in the book too.
+    let found = false
     let first = n
     let last = n
     let listed: Map<u64, bool> = Map.new()
@@ -308,6 +310,7 @@ fn drop_contents(mut s: Script, book: Book, known: Map<u64, Echo>, run: u64, end
         }
         last = i
         heads += 1
+        found = found || echo is .Some(_)
         let key = letters_key(raw)
         new = !listed.contains(key) && echo is .Some(_)
         if listed.contains(key) {
@@ -316,7 +319,8 @@ fn drop_contents(mut s: Script, book: Book, known: Map<u64, Echo>, run: u64, end
         }
         listed.insert(key, true)
     }
-    if heads < CONTENTS_RUN { return }
+    // A list names things that are in the book. Verse under small numbers does not.
+    if heads < CONTENTS_RUN || !found { return }
     // A sentence found nowhere else is prose, so these are short chapters. A title comes back over its chapter.
     let told: u64 = 0
     for i in first..last {

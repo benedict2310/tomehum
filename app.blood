@@ -68,6 +68,8 @@ struct Saving {
     id: str = ""
     to: str = ""
     sound: str = ""
+    /// The file saved before, shown instead if no new one can be made.
+    had: str = ""
 }
 
 /// What a helper process is doing for the window.
@@ -494,7 +496,10 @@ fn App.change_voice(mut a: App) needs { QueuePlayer, std.sys.Fs, std.sys.Process
 fn App.show_audio(mut a: App, card: Card) needs { PdfKit, QueuePlayer, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
     if a.busy(.Export) { return }
     try {
-        if card.saved != "" && card.saved_sound == as_saved(card.sound) && std.sys.Fs.exists(card.saved)? {
+        let had = card.saved != "" && std.sys.Fs.exists(card.saved)?
+        // A file from before is complete too. Only its chapter names are older.
+        let older = had && card.saved_sound == card.sound
+        if had && (card.saved_sound == as_saved(card.sound) || (older && card.lines == 0)) {
             a.helpers.push(a.library.reveal(card.saved)?)
             a.errands.push(.Show)
             return
@@ -509,8 +514,18 @@ fn App.show_audio(mut a: App, card: Card) needs { PdfKit, QueuePlayer, std.sys.F
         a.helpers.push(a.library.export(card.reader, a.library.book(card), card.first, card.end, to)?)
         a.errands.push(.Export)
         a.note = "Saving the audiobook\u{2026}"
-        a.saving = Saving { id: card.id.clone(), to, sound: card.sound.clone() }
+        a.saving = Saving { id: card.id.clone(), to, sound: card.sound.clone(), had: if older { card.saved.clone() } else { "" } }
     } catch { std.sys.IoError { .. } => a.note = "The audiobook could not be saved." }
+}
+
+/// A book now read by other rules lacks some audio, but the file saved before is still good.
+fn App.not_saved(mut a: App) needs { std.sys.Fs, std.sys.Process } {
+    a.note = a.library.complaint()
+    if a.saving.had == "" { return }
+    let child = a.library.reveal(a.saving.had) catch { std.sys.IoError { .. } => return }
+    a.helpers.push(child)
+    a.errands.push(.Show)
+    a.note = ""
 }
 
 fn App.saved(mut a: App) needs { std.sys.Fs, std.sys.Process } {
@@ -545,7 +560,7 @@ fn App.tick(mut a: App) needs { QueuePlayer, PdfKit, AudioFile, Speech, std.sys.
         let fine = exit is .Code { code } && code == 0
         match what {
             .Speak => if !fine { a.note = a.library.complaint() }
-            .Export => if fine { a.saved() } else { a.note = a.library.complaint() }
+            .Export => if fine { a.saved() } else { a.not_saved() }
             .Show => ()
             .Voice => a.end_fetch(match exit { .Code { code } => code, _ => 0 })
         }

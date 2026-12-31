@@ -76,7 +76,7 @@ test "notes and their marks are left out, and powers stay" {
     let b = Book.new(64)
     read_markup(mut b, "<p>Rain<a epub:type='noteref' href='#n'>7</a> fell<sup><a href='#x'>12</a></sup> on<a href='#y'><sup>*</sup></a> 10<sup>6</sup> <a href='#z'>1914</a> boats.</p><aside epub:type='footnote'><p>See p. 4.</p></aside><p class='footnote'>Ibid.</p><p>Sun.</p>")?
     assert b.blocks.len() == 2
-    assert b.block_text(0)? == "Rain fell on 106 1914 boats."
+    assert b.block_text(0)? == "Rain fell on 10\u{2076} 1914 boats."
 }
 
 test "listings and data tables are left out, verse and a bill stay" {

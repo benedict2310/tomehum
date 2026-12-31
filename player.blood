@@ -1,0 +1,146 @@
+/// Plays a book's audio files in order with the system's queue player, which joins them
+/// by itself, so sound keeps going while the window is hidden.
+namespace bloodbook
+
+pub extern service QueuePlayer {
+    @objc_class("AVQueuePlayer") fn player_class() -> objc.ObjcClass
+    @objc_class("AVPlayerItem") fn item_class() -> objc.ObjcClass
+    @objc("new") fn make(c: objc.ObjcClass) -> bloodkit.Obj
+    @objc("playerItemWithURL:") fn item(c: objc.ObjcClass, url: bloodkit.Obj) -> bloodkit.Obj
+    @objc("insertItem:afterItem:") fn insert(p: bloodkit.Obj, item: bloodkit.Obj, after: Option<bloodkit.Obj>)
+    @objc("removeAllItems") fn clear(p: bloodkit.Obj)
+    @objc("currentItem") fn current(p: bloodkit.Obj) -> Option<bloodkit.Obj>
+    @objc("currentTime") fn time(p: bloodkit.Obj) -> Moment
+    @objc("seekToTime:") fn seek(p: bloodkit.Obj, move to: Moment)
+    @objc("play") fn play(p: bloodkit.Obj)
+    @objc("pause") fn pause(p: bloodkit.Obj)
+    @objc("setDefaultRate:") fn set_rate(p: bloodkit.Obj, rate: f32)
+    fn retain(o: bloodkit.Obj) -> bloodkit.Obj = "objc_retain"
+    fn release(o: bloodkit.Obj) = "objc_release"
+}
+
+/// Matches `CMTime`.
+@derive(Copy)
+@repr(C)
+pub struct Moment {
+    value: i64
+    scale: i32
+    flags: u32 = 1
+    epoch: i64 = 0
+}
+
+/// Files handed to the player ahead of time: about two minutes.
+const AHEAD: u64 = 4
+
+pub struct Player {
+    handle: bloodkit.Obj
+    /// Files the player holds, first one playing.
+    items: Vec<bloodkit.Obj>
+    /// The run in front, and the next one to hand over.
+    pub run: u64 = 0
+    next: u64 = 0
+    /// Where to start in the first file: at a piece of its run, plus seconds.
+    piece: u64 = 0
+    skip: f64 = 0.0
+    pub playing: bool = false
+    /// How far the file in front was last heard, and how long it is.
+    heard: f64 = 0.0
+    length: f64 = 0.0
+    pub rate: f32 = 1.0
+}
+
+pub fn Player.new() -> Player needs { QueuePlayer } {
+    Player { handle: QueuePlayer.make(QueuePlayer.player_class()), items: [] }
+}
+
+fn Player.empty(mut p: Player) needs { QueuePlayer } {
+    QueuePlayer.clear(p.handle)
+    for i in p.items { QueuePlayer.release(i) }
+    p.items.clear()
+}
+
+pub fn Player.close(mut p: Player) needs { QueuePlayer } {
+    QueuePlayer.pause(p.handle)
+    p.empty()
+    QueuePlayer.release(p.handle)
+}
+
+/// Moves to `seconds` after the start of a run's piece. Sound starts once that file exists.
+pub fn Player.go(mut p: Player, run: u64, piece: u64, seconds: f64) needs { QueuePlayer } {
+    p.empty()
+    p.run = run
+    p.next = run
+    p.piece = piece
+    p.skip = seconds
+}
+
+pub fn Player.set_playing(mut p: Player, on: bool) needs { QueuePlayer } {
+    p.playing = on
+    if on { QueuePlayer.play(p.handle) } else { QueuePlayer.pause(p.handle) }
+}
+
+pub fn Player.set_rate(mut p: Player, rate: f32) needs { QueuePlayer } {
+    p.rate = rate
+    QueuePlayer.set_rate(p.handle, rate)
+    if p.playing { QueuePlayer.play(p.handle) }
+}
+
+/// Seconds into the current run.
+pub fn Player.at(p: Player) -> f64 needs { QueuePlayer } {
+    if p.items.len() == 0 { return 0.0 }
+    let t = QueuePlayer.time(p.handle)
+    if t.flags & 1 == 0 || t.scale <= 0 { return 0.0 }
+    t.value.to_f64() / t.scale.to_f64()
+}
+
+pub fn Player.waiting(p: Player) -> bool { p.items.len() == 0 }
+
+/// Follows what has played and hands over the next finished files. False when the system
+/// dropped a file early, as it does without a sound output: the player then waits, paused.
+pub fn Player.tick(mut p: Player, runs: Vec<Run>, folder: str) -> bool needs { QueuePlayer, PdfKit, std.sys.Fs } {
+    let now = QueuePlayer.current(p.handle)
+    while p.items.len() > 0 {
+        if now is .Some(o) && o == p.items[0] { break }
+        if p.heard + 5.0 < p.length {
+            let from = std.num.max(p.heard, 0.0)
+            p.go(p.run, 0, from)
+            p.set_playing(false)
+            return false
+        }
+        let done = p.items.remove(0) catch { std.NotFound { .. } => return true }
+        QueuePlayer.release(done)
+        p.run += 1
+        p.piece = 0
+        p.skip = 0.0
+        p.measure(runs, folder)
+    }
+    if p.items.len() > 0 { p.heard = std.num.max(p.at(), p.heard) }
+    while p.items.len() < AHEAD && p.next < runs.len() {
+        let path = audio_path(folder, runs[p.next])
+        if !(std.sys.Fs.exists(path) ?? false) { break }
+        let url = provide { std.mem.Arena } {
+            let c = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => return true }
+            PdfKit.file(PdfKit.url_class(), PdfKit.string(PdfKit.string_class(), c))
+        }
+        let item = QueuePlayer.retain(QueuePlayer.item(QueuePlayer.item_class(), url))
+        QueuePlayer.insert(p.handle, item, .None)
+        if p.items.len() == 0 {
+            let from = p.skip + (cues(folder, runs[p.next]).get(p.piece) ?? 0.0)
+            if from > 0.0 { QueuePlayer.seek(p.handle, Moment { value: (from * 1000.0).to_i64(), scale: 1000 }) }
+            if p.playing { QueuePlayer.play(p.handle) }
+        }
+        p.items.push(item)
+        p.next += 1
+        if p.items.len() == 1 { p.measure(runs, folder) }
+    }
+    true
+}
+
+fn Player.measure(mut p: Player, runs: Vec<Run>, folder: str) needs { std.sys.Fs } {
+    p.heard = 0.0
+    p.length = 0.0
+    if p.run >= runs.len() { return }
+    let c = cues(folder, runs[p.run])
+    p.length = c[c.len() - 1]
+    p.heard = p.skip + (c.get(p.piece) ?? 0.0)
+}

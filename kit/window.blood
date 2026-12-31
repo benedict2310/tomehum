@@ -7,6 +7,9 @@ pub struct WindowConfig {
     pub height: f64
     pub min_width: f64 = 480.0
     pub min_height: f64 = 360.0
+    /// Calls the frame callback a few times a second while hidden too, with `gpu.hidden` set.
+    /// It must not draw then.
+    pub background: bool = false
 }
 
 /// What the mouse is doing to the window.
@@ -19,6 +22,7 @@ const ANY_EVENT: u64 = std.u64.MAX
 const KEY_DOWN: u64 = 10
 const COMMAND_KEY: u64 = 1048576
 const ESCAPE: u16 = 53
+const SPACE: u16 = 49
 const ON_SCREEN: u64 = 2
 
 /// Command-Q comes from the menu, so there is a menu.
@@ -64,6 +68,7 @@ const LINE_STEP: f32 = 24.0
 pub struct Touch {
     pub clicks: u64 = 0
     pub scroll: f32 = 0.0
+    pub spaces: u64 = 0
 }
 
 /// Hands waiting events to AppKit, waiting up to `patience` seconds for the first. False on Escape.
@@ -78,6 +83,7 @@ fn pump(app: Obj, mode: Obj, patience: f64, mut touch: Touch) -> bool needs { Ma
         // A key the window has no use for would beep, so only Command keys go on to the menu.
         if kind == KEY_DOWN && Mac.modifiers(e) & COMMAND_KEY == 0 {
             if Mac.key(e) == ESCAPE { return false }
+            if Mac.key(e) == SPACE { touch.spaces += 1 }
         } else {
             Mac.send_event(app, e)
         }
@@ -137,6 +143,11 @@ pub fn run_window(config: WindowConfig, limit: Option<u64>, mut gpu: Gpu,
             if !seen {
                 before = std.perf.now_ns()
                 stats.rest(before)
+                if config.background && open {
+                    gpu.hidden = true
+                    let _ = render(mut gpu, stats, Frame { width: 0.0, height: 0.0, time: 0.0, scale: 1.0, cursor_x: -1.0, cursor_y: -1.0, pull: 0.0 }, .Away, 0.0)
+                    gpu.hidden = false
+                }
             }
             if open && seen {
                 let size = Mac.frame(view).size

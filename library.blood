@@ -1,0 +1,123 @@
+/// Where voices, audio and reading places are kept, and the helper processes that fill it.
+/// Each helper is this same program, so stopping one never disturbs the window.
+namespace bloodbook
+
+pub const VOICE: str = "phonon-31m-en"
+const VOICE_FILES: [str; 4] = ["config.json", "tokenizer.json", "default-voice.safetensors", "model.q8.gguf"]
+const VOICE_FROM: str = "https://huggingface.co/gradium/phonon-31m-en/resolve/92741c5b07d085ff840e26fea8ce43110b87852f"
+const VOICE_BYTES: u64 = 65051089
+
+pub struct Library { pub root: str }
+
+fn make_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(path)? { std.sys.Fs.create_dir_mode(path, 0o755)? }
+}
+
+pub fn Library.open() -> Library needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let root = "${std.sys.Env.var("HOME") ?? "/tmp"}/Library/Application Support/Bloodbook"
+    make_folder(root)?
+    make_folder("$root/voices")?
+    make_folder("$root/audio")?
+    make_folder("$root/places")?
+    Library { root }
+}
+
+pub fn Library.voice(l: Library) -> str { "${l.root}/voices/$VOICE" }
+pub fn Library.audio(l: Library) -> str { "${l.root}/audio" }
+fn Library.log(l: Library) -> str { "${l.root}/last-run.log" }
+pub fn Library.has_voice(l: Library) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(l.voice()) ?? false }
+
+fn Library.start(l: Library, program: str, args: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    for a in args { std.sys.arg(mut cmd, a) }
+    let how = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .File { path: l.log() }, ..std.sys.SpawnOptions.piped() }
+    std.sys.spawn_io(cmd, how)?
+}
+
+/// Speaks the book from run `from` on, then the runs before it, at low priority.
+pub fn Library.speak(l: Library, book: str, first: u64, from: u64) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    l.start("/usr/bin/nice", ["-n", "5", std.sys.Process.self_path()?, "--speak", book.clone(), "$first", "$from", "${std.sys.Process.pid()}"])?
+}
+
+pub fn Library.export(l: Library, book: str, first: u64, to: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    l.start(std.sys.Process.self_path()?, ["--export", book.clone(), "$first", to.clone()])?
+}
+
+pub fn Library.fetch_voice(l: Library) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let args: Vec<str> = ["-fsSL", "--retry", "3", "--create-dirs"]
+    for f in VOICE_FILES {
+        args.push("-o")
+        args.push("${l.voice()}.part/$f")
+        args.push("$VOICE_FROM/$f")
+    }
+    l.start("/usr/bin/curl", args)?
+}
+
+/// How much of the voice has arrived, from 0 to 1.
+pub fn Library.fetched(l: Library) -> f32 needs { std.sys.Fs } {
+    let got: u64 = 0
+    for f in VOICE_FILES {
+        let s = std.sys.Fs.stat("${l.voice()}.part/$f") catch { std.sys.IoError { .. } => continue }
+        got += s.len
+    }
+    std.num.min(got.to_f32() / VOICE_BYTES.to_f32(), 1.0)
+}
+
+pub fn Library.keep_voice(l: Library) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.rename("${l.voice()}.part", l.voice())? }
+
+/// The last thing a helper complained about.
+pub fn Library.complaint(l: Library) -> str needs { std.sys.Fs } {
+    let said = std.sys.Fs.read_text(l.log()) ?? ""
+    let t = std.text.trim(said)
+    if t.len() == 0 || t.len() > 160 { "The audio could not be made." } else { t.clone() }
+}
+
+/// Where the reader was: the first line and the piece being read.
+@derive(Copy)
+pub struct Place {
+    pub first: u64
+    pub piece: u64
+}
+
+fn Library.place_path(l: Library, script: Script) -> str {
+    let h = std.hash.Blake3.new()
+    h.update(script.text.view_of())
+    "${l.root}/places/${short_hex(h.finish())}"
+}
+
+pub fn Library.place(l: Library, script: Script) -> Option<Place> needs { std.sys.Fs } {
+    let said = std.sys.Fs.read_text(l.place_path(script)) catch { _ => return .None }
+    let n = numbers(said)
+    if n.len() < 2 || n[0] >= script.lines.len() { return .None }
+    .Some(Place { first: n[0], piece: n[1] })
+}
+
+pub fn Library.keep_place(l: Library, script: Script, place: Place) needs { std.sys.Fs } {
+    let words: std.bytes.Bytes = std.bytes.Bytes.new()
+    words.push_str("${place.first} ${place.piece}")
+    let _ = try std.sys.Fs.write(l.place_path(script), words.view_of().to_vec())
+}
+
+/// Whole numbers separated by anything else.
+pub fn numbers(s: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let open = false
+    let bytes: [u8] = s
+    for b in bytes {
+        if b < '0' || b > '9' {
+            open = false
+            continue
+        }
+        if !open { out.push(0) }
+        open = true
+        let i = out.len() - 1
+        out[i] = out[i] * 10 + (b - '0').to_u64()
+    }
+    out
+}
+
+pub fn short_hex(digest: [u8; 32]) -> str {
+    let key = ""
+    for i in 0..16 { std.text.push_hex_u64(mut key, digest[i].to_u64(), 2) }
+    key
+}

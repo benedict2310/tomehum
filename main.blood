@@ -1,12 +1,12 @@
-/// `bloodbook [FILE]` opens the window. `--read FILE` prints the script instead,
-/// `--render FILE COUNT FOLDER [M4B]` speaks its first files of audio and joins them,
-/// and `--seconds N [FILE]` closes the window after N seconds.
+/// `bloodbook [FILE]` opens the window, and `--seconds N [FILE]` closes it after N seconds.
+/// `--read FILE` prints the script, `--render FILE COUNT` speaks its first COUNT files of audio,
+/// and `--export FILE LINE M4B` joins the finished audio of a book that starts at LINE.
 namespace bloodbook
 
 pub fn main() -> u8 {
     provide {
         bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, bloodkit.Drop
-        PdfKit, Speech, AudioFile, objc.Runtime, objc.DarwinAutoreleasePool, std.sys.Host, std.tasks.PoolTasks
+        PdfKit, Speech, AudioFile, QueuePlayer, objc.Runtime, objc.DarwinAutoreleasePool, std.sys.Host, std.tasks.PoolTasks
     } {
         run() catch {
             std.sys.IoError { .. } => {
@@ -36,19 +36,24 @@ pub fn main() -> u8 {
 fn run() -> u8
     needs {
         bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, bloodkit.Drop
-        PdfKit, Speech, AudioFile, objc.AutoreleasePool, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks
+        PdfKit, Speech, AudioFile, QueuePlayer, objc.AutoreleasePool, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks
     } fails { bloodkit.Broken, std.sys.IoError, Unreadable, std.Malformed, Mute } {
     let args = std.os.args()
     if args.len() == 2 && args[0] == "--read" { return print_script(args[1])? }
-    if args.len() >= 4 && args[0] == "--render" {
-        let count = std.num.parse_u64(args[2]) catch { _ => fail bloodkit.Broken { why: "--render takes FILE COUNT FOLDER" } }
-        return render_book(args[1], count, args[3], if args.len() > 4 { args[4] } else { "" })?
+    if args.len() == 5 && args[0] == "--speak" {
+        return speak_book(args[1], whole(args[2])?, whole(args[3])?, std.u64.MAX, whole(args[4])?)?
     }
+    if args.len() == 3 && args[0] == "--render" { return speak_book(args[1], std.u64.MAX, 0, whole(args[2])?, 0)? }
+    if args.len() == 4 && args[0] == "--export" { return export_book(args[1], whole(args[2])?, args[3])? }
     if args.len() >= 2 && args[0] == "--seconds" {
         let n = std.num.parse_u64(args[1]) catch { _ => fail bloodkit.Broken { why: "--seconds takes a whole number" } }
         return show(if args.len() > 2 { args[2] } else { "" }, .Some(n))?
     }
     show(if args.len() > 0 { args[0] } else { "" }, .None)?
+}
+
+fn whole(s: str) -> u64 fails { bloodkit.Broken } {
+    std.num.parse_u64(s) catch { _ => fail bloodkit.Broken { why: "$s is not a whole number" } }
 }
 
 fn print_script(path: str) -> u8 needs { PdfKit, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed } {
@@ -76,24 +81,50 @@ fn print_script(path: str) -> u8 needs { PdfKit, std.sys.Fs, std.sys.Stdio, std.
     0
 }
 
-/// Speaks the first `count` runs of a book into `folder` and reports the speed.
-fn render_book(path: str, count: u64, folder: str, to: str) -> u8
-    needs { PdfKit, Speech, AudioFile, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed, Mute } {
+struct Work {
+    book: Book
+    script: Script
+    pieces: Vec<Piece>
+    runs: Vec<Run>
+}
+
+fn plan(path: str, first: u64) -> Work needs { PdfKit, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed } {
     let book = open_book(path, std.sys.Fs.read(path)?)?
     let script = clean(book)
+    if first < script.lines.len() { script.first = first }
     let pieces = cut(script)
-    let runs = runs_of(script, pieces, "phonon-31m-en")
-    let all = runs.len()
-    runs.truncate(count)
-    if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder, 0o755)? }
+    let runs = runs_of(script, pieces, VOICE)
+    Work { book, script, pieces, runs }
+}
+
+/// The window's helper: speaks everything from run `from` on, then what comes before it.
+fn speak_book(path: str, first: u64, from: u64, most: u64, parent: u64) -> u8
+    needs { PdfKit, Speech, AudioFile, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed, Mute } {
+    let library = Library.open()?
+    let w = plan(path, first)?
+    let order: Vec<Run> = []
+    let n = w.runs.len()
+    for i in 0..std.num.min(n, most) {
+        let r = w.runs[(from + i) % n]
+        order.push(Run { first: r.first, end: r.end, key: r.key.clone() })
+    }
     let began = std.perf.now_ns()
-    let loaded = Voice.open("vendor/voices/en", "en")?
+    let loaded = Voice.open(library.voice(), "en")?
     defer Voice.close(loaded)
-    let seconds = render(loaded, script, pieces, runs, folder)?
+    let seconds = render(parent, loaded, w.script, w.pieces, order, library.audio())?
     let ms = (std.perf.now_ns() - began) / 1000000
-    std.sys.Stdio.eprintln("${runs.len()} of $all files, ${seconds.to_u64()} s of new audio in $ms ms")
-    if to != "" {
-        export_m4b(book.title, book.author, script, pieces, runs, folder, to) catch { Unfinished { missing } => fail Mute { why: "$missing audio files are missing." }, _ => ? }
+    if parent == 0 { std.sys.Stdio.eprintln("${order.len()} of $n files, ${seconds.to_u64()} s of new audio in $ms ms") }
+    0
+}
+
+fn export_book(path: str, first: u64, to: str) -> u8
+    needs { PdfKit, std.sys.Env, std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError, Unreadable, std.Malformed, Mute } {
+    let library = Library.open()?
+    let w = plan(path, first)?
+    let title = if w.book.title == "" { file_title(path) } else { w.book.title.clone() }
+    export_m4b(title, w.book.author, w.script, w.pieces, w.runs, library.audio(), to) catch {
+        Unfinished { missing } => fail Mute { why: "$missing parts of the book are still being spoken." }
+        _ => ?
     }
     0
 }

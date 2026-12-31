@@ -2,7 +2,7 @@
 namespace bloodkit
 
 /// A pointer macOS gave us. Only this package can hold one, and none can be made from a number.
-@derive(Copy)
+@derive(Copy, Eq)
 @repr(transparent)
 pub struct Obj { priv raw: u64 }
 

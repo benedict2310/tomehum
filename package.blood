@@ -4,7 +4,7 @@ Package {
     version: "0.1.0"
     toolchain: "0.0.28"
     entry: "bloodbook.main"
-    caps: [.Env, .Stdio, .Fs, .Scheduler]
+    caps: [.Env, .Stdio, .Fs, .Scheduler, .Process]
     deps: [
         Dep { name: "objc", source: .Blood, allow_ffi: true }
         Dep { name: "xml", source: .Blood }
@@ -42,6 +42,9 @@ Package {
             "ptts_*", "bb_take_audio", "memset",
             // Audio files
             "ExtAudioFileCreateWithURL", "ExtAudioFileSetProperty", "ExtAudioFileWrite", "ExtAudioFileDispose",
+            // Playback
+            "AVQueuePlayer", "AVPlayerItem", "playerItemWithURL:", "insertItem:afterItem:", "removeAllItems", "currentItem",
+            "currentTime", "seekToTime:", "play", "pause", "setDefaultRate:",
             // Metal
             "MTLCreateSystemDefaultDevice", "CAMetalLayer", "MTLRenderPassDescriptor", "MTLRenderPipelineDescriptor",
             "MTLTextureDescriptor", "setDevice:", "setPixelFormat:", "setDrawableSize:", "setContentsScale:",
@@ -60,6 +63,6 @@ Package {
             "replaceRegion:mipmapLevel:withBytes:bytesPerRow:", "getBytes:bytesPerRow:fromRegion:mipmapLevel:", "waitUntilCompleted", "status",
             "GPUStartTime", "GPUEndTime",
         ]
-        macos: Link { frameworks: ["Cocoa", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "PDFKit", "Accelerate", "CoreML", "IOSurface", "CoreVideo", "Foundation", "AudioToolbox"], libs: ["ptts_ffi", "c++", "iconv"], lib_dirs: ["vendor/lib"] }
+        macos: Link { frameworks: ["Cocoa", "Metal", "QuartzCore", "CoreText", "CoreGraphics", "PDFKit", "Accelerate", "CoreML", "IOSurface", "CoreVideo", "Foundation", "AudioToolbox", "AVFoundation"], libs: ["ptts_ffi", "c++", "iconv"], lib_dirs: ["vendor/lib"] }
     }
 }

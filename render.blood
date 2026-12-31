@@ -168,7 +168,7 @@ pub fn full_take(words: str, rate: u64, say: |u64| -> Result<Vec<f32>, Mute>) ->
     .Ok(best)
 }
 
-fn closed() -> Mute { Mute { why: "Bloodbook was closed." } }
+fn closed() -> Mute { Mute { why: "Audibook was closed." } }
 fn unsaved() -> Mute { Mute { why: "The audio can't be saved. Is the disk full?" } }
 
 fn watched(parent: u64) -> bool needs { std.sys.Process } {

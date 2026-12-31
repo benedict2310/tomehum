@@ -1,7 +1,7 @@
 /// The window: the library, or one book with its text and player.
 namespace bloodbook
 
-const WINDOW: bloodkit.WindowConfig = bloodkit.WindowConfig { title: "Bloodbook", width: 980.0, height: 720.0, min_width: 720.0, min_height: 480.0, background: true }
+const WINDOW: bloodkit.WindowConfig = bloodkit.WindowConfig { title: "Audibook", width: 980.0, height: 720.0, min_width: 720.0, min_height: 480.0, background: true }
 
 const PAPER: str = r#"
 float drift(float2 p) {
@@ -14,15 +14,15 @@ float smoke(float2 p) { return .55 * drift(p) + .3 * drift(p * 2.1 + 7) + .15 * 
 // Lamplight in a dark room. It stays dim where the text is.
 fragment float4 scene_fragment(Full in [[stage_in]], constant Frame &f [[buffer(0)]]) {
     float2 uv = in.uv, p = uv * f.size / f.size.y;
-    float t = f.time * .035;
-    float3 color = mix(float3(.026, .023, .036), float3(.011, .011, .017), uv.y);
+    float t = f.time * .018;
+    float3 color = mix(float3(.020, .019, .022), float3(.011, .011, .013), uv.y);
     float haze = smoke(p * 1.5 + float2(t, -t * .6) + 1.2 * smoke(p * 1.1 - t * .5));
     float lamp = exp(-1.6 * dot(uv - float2(.12, -.05), uv - float2(.12, -.05)) * 2.2);
-    color += float3(.040, .020, .010) * lamp * (.35 + .9 * haze);
-    color += float3(.006, .010, .022) * (1 - lamp) * haze;
+    color += float3(.017, .012, .009) * lamp * (.6 + .4 * haze);
+    color += float3(.003, .004, .006) * (1 - lamp) * haze;
     // The voice lights the foot of the window.
     float foot = f.level * exp(-(1 - uv.y) * 6.5);
-    if (foot > .002) color += float3(.085, .037, .016) * foot * (.35 + 1.1 * smoke(float2(p.x * 1.8 - t * 3, t * 5)));
+    if (foot > .002) color += float3(.026, .015, .010) * foot * (.6 + .5 * smoke(float2(p.x * 1.8 - t * 3, t * 5)));
     // `pull` is 1 while a file hovers over the window.
     float2 m = uv - .5;
     color += f.pull * float3(.10, .045, .02) * exp(-5. * dot(m, m));
@@ -44,7 +44,7 @@ const LEFT: f32 = 48.0
 const WIDEST: f32 = 900.0
 const LIST_TOP: f32 = 156.0
 const BAR: f32 = 88.0
-const SPEEDS: [f32; 6] = [1.0, 1.25, 1.5, 1.75, 2.0, 0.8]
+const SPEEDS: [f32; 6] = [0.8, 1.0, 1.25, 1.5, 1.75, 2.0]
 
 /// The open book.
 struct Shelf {
@@ -81,6 +81,14 @@ struct Dressed {
     id: str
     spine: bloodkit.Ink
     seen: u64
+}
+
+/// A label for an icon, around `x` and with its top at `y`.
+struct Tip {
+    said: str = ""
+    x: f32 = 0.0
+    y: f32 = 0.0
+    shown: f32 = 0.0
 }
 
 struct App {
@@ -158,7 +166,10 @@ struct App {
     helpers: Vec<std.sys.IoChild> = []
     errands: Vec<Errand> = []
     note: str = ""
-    speed: u64 = 0
+    /// The settings are open over the page.
+    setting: bool = false
+    /// What the icon under the pointer does, and where to say so.
+    tip: Tip = Tip {}
     /// Cues of run `cued`, or of none when empty.
     cue: Vec<f64> = []
     cued: u64 = 0
@@ -554,7 +565,7 @@ fn App.not_saved(mut a: App) needs { std.sys.Fs, std.sys.Process } {
 }
 
 fn App.saved(mut a: App) needs { std.sys.Fs, std.sys.Process } {
-    a.note = "Saved in Music, in the Bloodbook folder."
+    a.note = "Saved in Music, in the Audibook folder."
     let open = a.loaded && a.shelf.card.id == a.saving.id
     let found: Option<Card> = if open { .Some(a.shelf.card.clone()) } else { a.library.card(a.saving.id) }
     let .Some(card) = found else { return }
@@ -832,12 +843,102 @@ fn App.draw(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
         a.lag = 0.0
         a.screen = screen
         a.feel.warm.clear()
+        a.setting = false
     }
     a.come = if a.feel.still { 1.0 } else { std.num.min(a.come + a.feel.dt / 0.5, 1.0) }
     let rest = 1.0 - a.come
     let t = 1.0 - rest * rest * rest
     a.draw_dust(f)
-    a.draw_screen(mut gpu, f, clicked, t)?
+    a.tip = Tip {}
+    // While the settings are open, only they and the bar under them can be used.
+    let bar = f.cursor_y >= f.height - BAR
+    let open = a.setting
+    let g = if open && !bar { bloodkit.Frame { cursor_x: -1000.0, cursor_y: -1000.0, ..f } } else { f }
+    a.draw_screen(mut gpu, g, clicked && (bar || !open), t)?
+    if open && a.setting { a.draw_settings(mut gpu, f, clicked && !bar)? }
+    a.draw_tip(mut gpu, f)?
+}
+
+const SETTINGS_W: f32 = 380.0
+
+/// Everything about how the open book is recorded and played, in a sheet over the bar.
+fn App.draw_settings(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: bool)
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText, PdfKit, QueuePlayer, std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { bloodkit.Broken } {
+    let acts = a.begun && !a.home
+    let h: f32 = if acts { 338.0 } else { 236.0 }
+    let x = f.width - LEFT + 14.0 - SETTINGS_W
+    let y = f.height - BAR - 12.0 - h
+    if clicked && !(f.cursor_x >= x && f.cursor_x < x + SETTINGS_W && f.cursor_y >= y && f.cursor_y < y + h) {
+        a.setting = false
+        return
+    }
+    a.quads.push(bloodkit.Quad { x, y, w: SETTINGS_W, h, radius: 20.0, ink: INK, kind: bloodkit.GLASS })
+    let left = x + 20.0
+    let wide = SETTINGS_W - 40.0
+    let _ = gpu.write(mut a.quads, "Recording", 17.0, true, left, y + 36.0, INK)?
+    let _ = gpu.write(mut a.quads, "Voice", 12.0, false, left, y + 64.0, QUIET)?
+    let half = (wide - 8.0) * 0.5
+    let r = a.library.reader
+    let fast = button(mut gpu, mut a.quads, mut a.feel, f, clicked, "Fast", left, y + 74.0, half, r == .Fast)?
+    let rich = button(mut gpu, mut a.quads, mut a.feel, f, clicked, "Rich, slower", left + half + 8.0, y + 74.0, half, r == .Rich)?
+    let said = if a.fetching is .Some(v) {
+        "The ${v.name()} voice is ${a.library.fetched(v) * 100 / v.bytes()}% downloaded."
+    } else if !a.has_voice {
+        "This voice has to be downloaded first."
+    } else {
+        "The book goes on in the voice you choose."
+    }
+    let _ = gpu.write(mut a.quads, fitted(said, 12.0, false, wide)?, 12.0, false, left, y + 130.0, QUIET)?
+    let _ = gpu.write(mut a.quads, "Speed", 12.0, false, left, y + 162.0, QUIET)?
+    let each = (wide - 30.0) / 6.0
+    for i in 0..6 {
+        let speed = SPEEDS[i]
+        let name = "${speed_name(speed)}\u{d7}"
+        if button(mut gpu, mut a.quads, mut a.feel, f, clicked, name, left + i.to_f32() * (each + 6.0), y + 172.0, each, a.player.rate == speed)? { a.player.set_rate(speed) }
+    }
+    if (fast && r == .Rich) || (rich && r == .Fast) { a.change_voice() }
+    if !acts { return }
+    let made = a.spoken == a.runs.len()
+    let audio = if made { "All audio is ready" } else { "${a.spoken * 100 / std.num.max(a.runs.len(), 1)}% of the audio is ready" }
+    let _ = gpu.write(mut a.quads, "This book", 12.0, false, left, y + 240.0, QUIET)?
+    if button(mut gpu, mut a.quads, mut a.feel, f, clicked, "Change start", left, y + 250.0, half, false)? {
+        a.setting = false
+        a.leave()
+        a.ending = false
+        a.top = a.shelf.script.first
+        a.slide = 0.0
+        return
+    }
+    if made && button(mut gpu, mut a.quads, mut a.feel, f, clicked && !a.busy(.Export), "Show in Finder", left + half + 8.0, y + 250.0, half, false)? { a.show_audio(a.shelf.card.clone()) }
+    let _ = gpu.write(mut a.quads, fitted(if a.note != "" { a.note.clone() } else { audio }, 12.0, false, wide)?, 12.0, false, left, y + 306.0, QUIET)?
+}
+
+fn speed_name(speed: f32) -> str {
+    let s = std.text.fmt_f64_fixed(speed.to_f64(), 2)
+    if s.ends_with("0") { std.text.fmt_f64_fixed(speed.to_f64(), 1) } else { s }
+}
+
+/// Says what the icon under the pointer does.
+fn App.draw_tip(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame)
+    needs { bloodkit.Mac, bloodkit.Metal, bloodkit.CoreText, bloodkit.LineText } fails { bloodkit.Broken } {
+    if a.tip.said == "" { return }
+    let w = gpu.line(a.tip.said, 12.0, false)?.advance / gpu.atlas.scale + 20.0
+    let x = std.num.max(8.0, std.num.min(a.tip.x - w * 0.5, f.width - w - 8.0))
+    let k = a.tip.shown
+    a.quads.push(solid(x, a.tip.y, w, 24.0, 8.0, bloodkit.Ink { r: 0.13, g: 0.125, b: 0.13, a: k }))
+    let _ = gpu.write(mut a.quads, a.tip.said, 12.0, false, x + 10.0, a.tip.y + 16.5, bloodkit.Ink { a: k, ..INK })?
+}
+
+/// A button `w` wide with an icon, and a label while the pointer is on it. True when it was clicked.
+fn App.icon(mut a: App, f: bloodkit.Frame, clicked: bool, which: f32, said: str, x: f32, y: f32, w: f32, strong: bool) -> bool {
+    let hot = f.cursor_x >= x && f.cursor_x < x + w && f.cursor_y >= y && f.cursor_y < y + 36.0
+    let warm = a.feel.touch("icon ${x.to_i64()} ${y.to_i64()}", hot)
+    if strong && warm > 0.0 { a.quads.push(glow(x + w * 0.5, y + 20.0, w * 1.7, 90.0, 0.22 * warm)) }
+    let fill = if strong { bloodkit.Ink { a: 0.86 + 0.14 * warm, ..EMBER } } else { bloodkit.Ink { a: 0.09 + 0.09 * warm, ..INK } }
+    a.quads.push(bloodkit.Quad { u: warm, kind: bloodkit.CARD, ..solid(x, y, w, 36.0, 18.0, fill) })
+    a.quads.push(bloodkit.icon(which, x + w * 0.5, y + 18.0, 20.0, INK))
+    if hot { a.tip = Tip { said: said.clone(), x: x + w * 0.5, y: if y < 100.0 { y + 42.0 } else { y - 30.0 }, shown: warm } }
+    hot && clicked
 }
 
 fn fraction(x: f32) -> f32 { x - std.f32.floor(x) }
@@ -853,7 +954,7 @@ fn App.draw_dust(mut a: App, f: bloodkit.Frame) {
         let near = std.f32.exp(-2.5 * (x * x + y * y))
         let shown = (0.5 + 0.5 * std.f32.sin(f.time * 0.3 + n * 2.4)) * std.f32.sin(y * 3.14159)
         let size = 5.0 + 5.0 * r
-        a.quads.push(bloodkit.Quad { ink: bloodkit.Ink { a: (0.10 + 0.40 * near) * shown, ..LAMP }, ..glow(x * f.width, y * f.height, size, size, 0.0) })
+        a.quads.push(bloodkit.Quad { ink: bloodkit.Ink { a: (0.04 + 0.16 * near) * shown, ..LAMP }, ..glow(x * f.width, y * f.height, size, size, 0.0) })
     }
 }
 
@@ -892,7 +993,7 @@ fn App.draw_mark(mut a: App, i: u64, y: f32, width: f32) needs { bloodkit.Mac, b
     let top = at + a.lag
     let h = tall + a.lag_tall
     a.quads.push(solid(LEFT - 14.0, top - 2.0, width - 2.0 * LEFT + 28.0, h + 4.0, 8.0, bloodkit.Ink { a: 0.045 + 0.03 * a.level, ..EMBER }))
-    a.quads.push(glow(LEFT - 12.5, top + h * 0.5, 50.0, h + 40.0, 0.16 + 0.25 * a.level))
+    a.quads.push(glow(LEFT - 12.5, top + h * 0.5, 50.0, h + 40.0, 0.12 + 0.08 * a.level))
     a.quads.push(solid(LEFT - 14.0, top, 3.0, h, 1.5, EMBER))
 }
 
@@ -902,29 +1003,21 @@ fn App.draw_screen(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked
         let tx = LEFT + 74.0
         let over = f.cursor_x >= LEFT - 14.0 && f.cursor_x < tx - 10.0 && f.cursor_y >= 44.0 && f.cursor_y < 140.0
         let place = Pose { x: LEFT + 20.0, y: 92.0, size: 86.0 }.toward(f, a.feel.touch("book", over))
-        let _ = gpu.write(mut a.quads, fitted(a.shelf.card.title, 26.0, true, f.width - LEFT - tx - 284.0)?, 26.0, true, tx, 78.0, INK)?
+        let _ = gpu.write(mut a.quads, fitted(a.shelf.card.title, 26.0, true, f.width - LEFT - tx - 110.0)?, 26.0, true, tx, 78.0, INK)?
         let length = length_of(a.shelf.card.minutes)
         let by = if a.shelf.card.author == "" { length } else { "${a.shelf.card.author}  \u{b7}  $length" }
-        let _ = gpu.write(mut a.quads, fitted(by, 13.0, false, f.width - LEFT - tx - 284.0)?, 13.0, false, tx, 102.0, QUIET)?
+        let _ = gpu.write(mut a.quads, fitted(by, 13.0, false, f.width - LEFT - tx - 110.0)?, 13.0, false, tx, 102.0, QUIET)?
         let _ = gpu.write(mut a.quads, if a.ending { "Reading ends with the marked line. Click another line to end there." } else if a.begun { "Click a line to jump there." } else { "Reading starts at the marked line. Click another line to start there." }, 12.0, false, tx, 126.0, QUIET)?
         let tap = clicked
-        {
-            let name = match a.library.reader { .Fast => "Voice: Fast", .Rich => "Voice: Rich, slower" }
-            if a.fetching is .Some(r) && r != a.library.reader {
-                let said = "${if r == .Fast { "Fast" } else { "Rich" }} voice: ${a.library.fetched(r) * 100 / r.bytes()}% downloaded"
-                let wide = gpu.line(said, 12.0, false)?.advance / gpu.atlas.scale
-                let _ = gpu.write(mut a.quads, said, 12.0, false, f.width - LEFT + 14.0 - 85.0 - wide * 0.5, 139.0, QUIET)?
-            }
-            if button(mut gpu, mut a.quads, mut a.feel, f, clicked, name, f.width - LEFT + 14.0 - 170.0, 42.0, 170.0, false)? { a.change_voice() }
-            if button(mut gpu, mut a.quads, mut a.feel, f, clicked, "Library", f.width - LEFT + 14.0 - 274.0, 42.0, 94.0, false)? {
-                a.go_home()
-                return
-            }
-            let name = if !a.ending { "Show the end" } else if a.begun { "Back to reading" } else { "Show the start" }
-            if button(mut gpu, mut a.quads, mut a.feel, f, clicked, name, f.width - LEFT + 14.0 - 170.0, 86.0, 170.0, false)? {
-                a.turn(f.height)
-                tap = false
-            }
+        let edge = f.width - LEFT + 14.0
+        if a.icon(f, clicked, bloodkit.SHELVES, "Library", edge - 48.0, 52.0, 48.0, false) {
+            a.go_home()
+            return
+        }
+        let name = if !a.ending { "Show the end" } else if a.begun { "Back to reading" } else { "Show the start" }
+        if a.icon(f, clicked, bloodkit.EYE, name, edge - 104.0, 52.0, 48.0, false) {
+            a.turn(f.height)
+            tap = false
         }
         let list = a.quads.len()
         let y = LIST_TOP - a.slide
@@ -1100,17 +1193,17 @@ fn App.draw_library(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicke
             taken = true
             edge -= 188.0
         } else {
-            if button(mut gpu, mut a.quads, mut a.feel, g, clicked, "Remove", edge - 90.0, y + 28.0, 90.0, false)? {
+            if a.icon(g, clicked, bloodkit.TRASH, "Remove", edge - 48.0, y + 28.0, 48.0, false) {
                 a.leaving = c.id.clone()
                 taken = true
             }
-            edge -= 90.0
+            edge -= 48.0
             if c.made() {
-                if button(mut gpu, mut a.quads, mut a.feel, g, clicked, "Show in Finder", edge - 142.0, y + 28.0, 134.0, false)? {
+                if a.icon(g, clicked, bloodkit.FOLDER, "Show in Finder", edge - 56.0, y + 28.0, 48.0, false) {
                     a.show_audio(c)
                     taken = true
                 }
-                edge -= 142.0
+                edge -= 56.0
             }
         }
         if inside && clicked && !taken { picked = .Some((i, y)) }
@@ -1210,46 +1303,29 @@ fn App.draw_bar(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: b
     let row = top + 28.0
     let wide = f.width - 2.0 * LEFT
     let left = LEFT - 14.0
-    let said = left + 176.0
+    let said = left + 150.0
+    let right = f.width - left
+    if a.loaded {
+        if a.icon(f, clicked, bloodkit.GEAR, "Recording settings", right - 48.0, row, 48.0, a.setting) { a.setting = !a.setting }
+    }
     if !a.has_voice {
-        a.draw_voice(mut gpu, f, clicked, left, row, wide + 28.0)?
+        a.draw_voice(mut gpu, f, clicked, left, row, wide + 28.0 - (if a.loaded { 60.0 } else { 0.0 }))?
         return
     }
     if !a.begun {
-        if button(mut gpu, mut a.quads, mut a.feel, f, clicked, "Start listening", left, row, 150.0, true)? {
+        if a.icon(f, clicked, bloodkit.PLAY, "Start listening", left, row, 60.0, true) {
             a.begin(0)
             a.player.set_playing(true)
         }
         return
     }
-    if button(mut gpu, mut a.quads, mut a.feel, f, clicked, if a.player.playing { "Pause" } else { "Play" }, left, row, 84.0, true)? {
+    if a.icon(f, clicked, if a.player.playing { bloodkit.STOP } else { bloodkit.PLAY }, if a.player.playing { "Stop" } else { "Play" }, left, row, 60.0, true) {
         a.note = ""
         a.player.set_playing(!a.player.playing)
     }
-    if button(mut gpu, mut a.quads, mut a.feel, f, clicked, "\u{2212}15 s", left + 92.0, row, 70.0, false)? { a.skip(-15.0) }
-    let right = f.width - left
-    let spare = right
-    if !a.home {
-        if button(mut gpu, mut a.quads, mut a.feel, f, clicked, "Change start", right - 118.0, row, 118.0, false)? {
-            a.leave()
-            a.ending = false
-            a.top = a.shelf.script.first
-            a.slide = 0.0
-            return
-        }
-        spare -= 126.0
-    }
+    if button(mut gpu, mut a.quads, mut a.feel, f, clicked, "\u{2212}15 s", left + 68.0, row, 70.0, false)? { a.skip(-15.0) }
     let made = a.spoken == a.runs.len()
-    if made && !a.home {
-        if button(mut gpu, mut a.quads, mut a.feel, f, clicked && !a.busy(.Export), "Show in Finder", spare - 134.0, row, 134.0, false)? { a.show_audio(a.shelf.card.clone()) }
-        spare -= 142.0
-    }
-    let speed = "${std.text.fmt_f64_fixed(a.player.rate.to_f64(), 2)}\u{d7}"
-    if button(mut gpu, mut a.quads, mut a.feel, f, clicked, speed, spare - 68.0, row, 68.0, false)? {
-        a.speed = (a.speed + 1) % 6
-        a.player.set_rate(SPEEDS[a.speed])
-    }
-    let room = spare - 84.0 - said
+    let room = right - 64.0 - said
     let state = if a.home { a.shelf.card.title.clone() } else if a.player.waiting() && a.player.playing { "Speaking this part\u{2026}" } else { "${percent(a.piece, a.pieces.len())}% read" }
     let _ = gpu.write(mut a.quads, fitted(state, 13.0, false, room)?, 13.0, false, said, top + 43.0, INK)?
     let share = a.spoken * 100 / std.num.max(a.runs.len(), 1)
@@ -1271,7 +1347,7 @@ fn App.draw_bar(mut a: App, mut gpu: bloodkit.Gpu, f: bloodkit.Frame, clicked: b
     }
     a.read = a.feel.to(a.read, a.piece.to_f32() / std.num.max(a.pieces.len(), 1).to_f32(), 5.0)
     a.quads.push(solid(0.0, top, f.width * a.read, 2.0, 0.0, EMBER))
-    a.quads.push(glow(f.width * a.read, top + 1.0, 90.0 + 60.0 * a.level, 34.0 + 26.0 * a.level, 0.30 + 0.45 * a.level))
+    a.quads.push(glow(f.width * a.read, top + 1.0, 80.0 + 20.0 * a.level, 30.0 + 8.0 * a.level, 0.22 + 0.14 * a.level))
 }
 
 fn centre(mut gpu: bloodkit.Gpu, mut out: Vec<bloodkit.Quad>, s: str, size: f64, strong: bool, width: f32, y: f32, ink: bloodkit.Ink)
@@ -1302,6 +1378,7 @@ pub fn show(path: str, limit: Option<u64>) -> u8
             if g.hidden { return false }
             app.animate(g.dragged is .Over, dt)
             if g.dragged is .Dropped { path } { app.open(path) }
+            if g.touch.escapes > 0 { app.setting = false }
             let clicked = g.touch.clicks > 0 && mouse != .Away
             if app.begun && g.touch.spaces % 2 == 1 { app.player.set_playing(!app.player.playing) }
             if g.touch.scroll != 0.0 { app.calm = app.clock + 6.0 }
@@ -1317,14 +1394,15 @@ pub fn show(path: str, limit: Option<u64>) -> u8
                 app.follow(frame.height)
             }
             let f = bloodkit.Frame { pull: app.pull, level: app.level, time: if app.feel.still { 0.0 } else { frame.time }, ..frame }
-            app.dress(mut g) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("bloodbook: $why") }
+            app.dress(mut g) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("audibook: $why") }
             let before = g.lines.wiped
-            app.draw(mut g, f, clicked) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("bloodbook: $why") }
+            app.draw(mut g, f, clicked) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("audibook: $why") }
             // A click may have changed what belongs on the screen.
             if clicked || g.lines.wiped != before {
                 app.feel.dt = 0.0
-                app.draw(mut g, f, false) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("bloodbook: $why") }
+                app.draw(mut g, f, false) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("audibook: $why") }
             }
+            g.held = app.setting
             g.rest = if app.moving(g.touch.scroll != 0.0) { 0.0 } else { RESTING }
             g.draw(f, app.quads) { _encoder, _slot => () }
         }?

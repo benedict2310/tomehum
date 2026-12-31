@@ -75,6 +75,8 @@ pub struct Gpu {
     /// The file drag over the window this frame.
     pub dragged: Dragged = .No
     pub touch: Touch = Touch {}
+    /// Escape is for something open in the window, so it is counted and does not quit.
+    pub held: bool = false
     /// Seconds the next frame may wait for an event. The app sets it when little moves.
     pub rest: f64 = 0.0
     pub hidden: bool = false
@@ -151,7 +153,7 @@ fn open_layer(scene_source: str, layer: Obj) -> Gpu needs { Mac, Metal, CoreText
     Metal.set_device(layer, device)
     Metal.set_format(layer, FORMAT_SCREEN)
     let error: Option<Obj> = .None
-    let source = "$SHARED$scene_source$EFFECTS$PANEL_SHADERS$DEPTH_SHADERS"
+    let source = "$SHARED$scene_source$EFFECTS$PANEL_SHADERS$DEPTH_SHADERS$ICON_SHADERS"
     let .Some(library) = Metal.library(device, text(source)?, .None, mut error) else { fail Broken { why: reason(error) } }
     let slots: Vec<Slot> = Vec.with_capacity(IN_FLIGHT)
     for _ in 0..IN_FLIGHT {

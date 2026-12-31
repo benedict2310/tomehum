@@ -1,0 +1,56 @@
+/// Joins a book's finished audio into one chaptered M4B file.
+namespace bloodbook
+
+pub struct Unfinished { pub missing: u64 }
+
+/// Streams the audio of `runs` from `folder` to `to`. The file appears only once it is complete.
+pub fn export_m4b(title: str, author: str, script: Script, pieces: Vec<Piece>, runs: Vec<Run>, folder: str, to: str)
+    needs { std.sys.Fs } fails { std.sys.IoError, Unfinished } {
+    let missing: u64 = 0
+    for run in runs { if !std.sys.Fs.exists(audio_path(folder, run))? { missing += 1 } }
+    if missing > 0 { fail Unfinished { missing } }
+
+    let part = "$to.part"
+    let fd = std.sys.Fs.open(part, .ReadWriteCreateTrunc)?
+    defer { let _ = try std.sys.Fs.close(fd) }
+    let tape = Tape { title: title.clone(), author: author.clone(), rate: RATE.to_u64(), sizes: [], chunks: [], marks: [] }
+    let head = m4b_head()
+    std.sys.Fs.write_all(fd, head.view_of())?
+    let body = head.len()
+    // A 64-bit length, filled in at the end.
+    let long: [u8; 16] = [0, 0, 0, 1, 'm', 'd', 'a', 't', 0, 0, 0, 0, 0, 0, 0, 0]
+    std.sys.Fs.write_all(fd, long)?
+    let at = body + 16
+    let sound = std.bytes.Bytes.new()
+    for run in runs {
+        let line = pieces[run.first].line
+        let opens = run.first == 0 || pieces[run.first - 1].line != line
+        if script.lines[line].role == .Chapter && opens {
+            tape.marks.push(Mark { title: script.line_text(line), start: tape.sizes.len() })
+        } else if run.first == 0 {
+            tape.marks.push(Mark { title: title.clone(), start: 0 })
+        }
+        let data = std.sys.Fs.read(audio_path(folder, run))?
+        sound.clear()
+        let packets = adts_packets(data)
+        for p in packets {
+            tape.sizes.push((p.end - p.cur).to_u32())
+            sound.push_bytes(data[p.cur..p.end])
+        }
+        tape.chunks.push(Chunk { offset: at, packets: packets.len() })
+        std.sys.Fs.write_all(fd, sound.view_of())?
+        at += sound.len()
+    }
+    for i in 0..tape.marks.len() {
+        let s = mark_sample(tape.marks[i].title)
+        std.sys.Fs.write_all(fd, s.view_of())?
+        tape.marks[i].offset = at
+        tape.marks[i].size = s.len()
+        at += s.len()
+    }
+    std.sys.Fs.write_all(fd, m4b_index(tape).view_of())?
+    let size = std.bytes.Bytes.new()
+    put(mut size, at - body, 8)
+    let _ = std.sys.Fs.write_at(fd, body + 8, size.view_of())?
+    std.sys.Fs.rename(part, to)?
+}

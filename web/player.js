@@ -48,9 +48,10 @@ export class Player {
     return this.#now ? Math.max(this.#audio.currentTime - this.#now.lead, 0) : 0;
   }
 
-  /** Which piece of the run is heard. */
+  /** Which piece of the run is heard, or will be once the run is spoken. */
   get piece() {
-    const starts = this.#now?.sound.starts ?? [0];
+    if (!this.#now) return this.want?.piece ?? 0;
+    const { starts } = this.#now.sound;
     let k = 0;
     while (k + 1 < starts.length && this.at + 0.02 >= starts[k + 1]) k++;
     return k;

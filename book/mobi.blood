@@ -1,5 +1,5 @@
 /// Reads MOBI, AZW and KF8 (AZW3) books.
-namespace bloodbook
+namespace tomehum
 
 const PLAIN: u64 = 1
 const PALMDOC: u64 = 2

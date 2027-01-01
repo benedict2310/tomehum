@@ -1,6 +1,6 @@
 /// Finds what stands on a printed page beside its text: footnotes, headers in small letters, figure
 /// titles and tables. All of it is told by height on the page, because PDFs list lines in any order.
-namespace bloodbook
+namespace tomehum
 
 /// Letters below this part of the text's size are small print.
 const SMALL: f64 = 0.94

@@ -1,6 +1,6 @@
 /// The books the reader has added. Each has a folder of its own with the book, a card
 /// saying how far it is, and the names of the audio files made for it.
-namespace bloodbook
+namespace tomehum
 
 pub struct Card {
     /// Comes from the file's content, so adding a book twice finds the first one.

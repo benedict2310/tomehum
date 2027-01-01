@@ -1,7 +1,7 @@
-/// The part of Audibook that runs in a browser: it reads books, cuts them into pieces and puts audiobooks together.
+/// The part of Tomehum that runs in a browser: it reads books, cuts them into pieces and puts audiobooks together.
 /// `web/build.sh` adds the files from `book/` to it.
 Package {
-    name: "bloodbook"
+    name: "tomehum"
     version: "0.1.0"
     toolchain: "0.0.28"
     deps: [

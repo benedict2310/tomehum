@@ -1,4 +1,4 @@
-namespace bloodbook
+namespace tomehum
 
 /// Needs a model in `vendor/voices/en`; `check.sh` fetches it.
 test "the voice speaks a sentence at a natural pace" {

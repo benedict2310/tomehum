@@ -1,5 +1,5 @@
 /// Knows by their names the sections a narrator leaves out, such as an index, and those that belong to the text.
-namespace bloodbook
+namespace tomehum
 
 /// What `epub:type` or `role` says about a section. Whole front and back matter says too little: an epilogue can be in it.
 fn place_of_type(types: str) -> Place {

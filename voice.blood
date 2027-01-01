@@ -1,5 +1,5 @@
 /// The local voice: Gradium Phonon through the C interface of its own runtime.
-namespace bloodbook
+namespace tomehum
 
 pub shareable extern service Speech {
     fn open(folder: std.ffi.CStr, unit: u32, language: std.ffi.CStr) -> Option<bloodkit.Obj> = "ptts_new"

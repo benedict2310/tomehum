@@ -1,6 +1,6 @@
 /// Turns printed lines back into paragraphs: drops running headers and page
 /// numbers, joins across lines and pages, and mends words split by a hyphen.
-namespace bloodbook
+namespace tomehum
 
 /// Lines at each end of a page that may be running headers or footers.
 const EDGE: u64 = 2

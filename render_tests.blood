@@ -1,4 +1,4 @@
-namespace bloodbook
+namespace tomehum
 
 /// Sound for `ms` milliseconds, then as much silence, at 1,000 samples a second.
 fn hum(ms: u64) -> Vec<f32> {

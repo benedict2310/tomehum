@@ -1,6 +1,6 @@
 /// Rewrites a piece of English text the way a reader would say it: years, numerals after
 /// chapters and kings, and headings in capitals. The voice's runtime does ordinary numbers.
-namespace bloodbook
+namespace tomehum
 
 const ONES: [str; 20] = [
     "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"

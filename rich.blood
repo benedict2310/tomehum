@@ -1,5 +1,5 @@
 /// The slower, richer voice: ZONOS3-Mini through the C interface of audio.cpp.
-namespace bloodbook
+namespace tomehum
 
 pub shareable extern service Studio {
     fn registry(config: Option<std.ffi.CStr>, mut out: u64) -> i32 = "audiocpp_registry_create"

@@ -1,6 +1,6 @@
 /// Plays a book's audio files in order with the system's queue player, which joins them
 /// by itself, so sound keeps going while the window is hidden.
-namespace bloodbook
+namespace tomehum
 
 pub extern service QueuePlayer {
     @objc_class("AVQueuePlayer") fn player_class() -> objc.ObjcClass

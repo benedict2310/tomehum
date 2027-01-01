@@ -1,6 +1,6 @@
 /// Cuts a script into pieces a voice can speak in one breath of work: whole
 /// sentences where they fit, and clauses where one sentence is too long.
-namespace bloodbook
+namespace tomehum
 
 /// Bytes a piece aims for and may not pass. Voices drift on long input and sound flat on very short input.
 const GOAL: u64 = 240

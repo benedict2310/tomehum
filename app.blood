@@ -1,7 +1,7 @@
 /// The window: the library, or one book with its text and player.
-namespace bloodbook
+namespace tomehum
 
-const WINDOW: bloodkit.WindowConfig = bloodkit.WindowConfig { title: "Audibook", width: 980.0, height: 720.0, min_width: 720.0, min_height: 480.0, background: true }
+const WINDOW: bloodkit.WindowConfig = bloodkit.WindowConfig { title: "Tomehum", width: 980.0, height: 720.0, min_width: 720.0, min_height: 480.0, background: true }
 
 const PAPER: str = r#"
 float drift(float2 p) {
@@ -565,7 +565,7 @@ fn App.not_saved(mut a: App) needs { std.sys.Fs, std.sys.Process } {
 }
 
 fn App.saved(mut a: App) needs { std.sys.Fs, std.sys.Process } {
-    a.note = "Saved in Music, in the Audibook folder."
+    a.note = "Saved in Music, in the Tomehum folder."
     let open = a.loaded && a.shelf.card.id == a.saving.id
     let found: Option<Card> = if open { .Some(a.shelf.card.clone()) } else { a.library.card(a.saving.id) }
     let .Some(card) = found else { return }
@@ -1394,13 +1394,13 @@ pub fn show(path: str, limit: Option<u64>) -> u8
                 app.follow(frame.height)
             }
             let f = bloodkit.Frame { pull: app.pull, level: app.level, time: if app.feel.still { 0.0 } else { frame.time }, ..frame }
-            app.dress(mut g) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("audibook: $why") }
+            app.dress(mut g) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("tomehum: $why") }
             let before = g.lines.wiped
-            app.draw(mut g, f, clicked) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("audibook: $why") }
+            app.draw(mut g, f, clicked) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("tomehum: $why") }
             // A click may have changed what belongs on the screen.
             if clicked || g.lines.wiped != before {
                 app.feel.dt = 0.0
-                app.draw(mut g, f, false) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("audibook: $why") }
+                app.draw(mut g, f, false) catch { bloodkit.Broken { why } => std.sys.Stdio.eprintln("tomehum: $why") }
             }
             g.held = app.setting
             g.rest = if app.moving(g.touch.scroll != 0.0) { 0.0 } else { RESTING }

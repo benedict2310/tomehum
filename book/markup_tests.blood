@@ -1,4 +1,4 @@
-namespace bloodbook
+namespace tomehum
 
 test "blocks, entities, comments and hidden tags" {
     let b = Book.new(64)

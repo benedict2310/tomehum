@@ -1,4 +1,4 @@
-namespace bloodbook
+namespace tomehum
 
 test "a page gives its first picture, or the one called a cover" {
     let page = "<html><body><img src='logo.png'/><svg><image xlink:href='art/front.jpg'/></svg><img alt='Book Cover' src='b.jpg'></body></html>"
@@ -27,7 +27,7 @@ test "the audiobook holds its cover" {
 
 test "a page takes its cover only from its own folder" {
     provide { std.sys.Host } {
-        let root = "/tmp/bloodbook-cover-${std.sys.Process.pid()}"
+        let root = "/tmp/tomehum-cover-${std.sys.Process.pid()}"
         std.sys.Fs.make_dir_all("$root/book/art")?
         defer { let _ = try std.sys.Fs.remove_tree(root) }
         let photo: Vec<u8> = Vec.filled(80, 7)

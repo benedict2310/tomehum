@@ -1,4 +1,4 @@
-namespace bloodbook
+namespace tomehum
 
 fn at(page: u64, x: f64, y: f64, text: str) -> PrintLine { PrintLine { page, x, y, text: text.clone() } }
 

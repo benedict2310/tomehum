@@ -1,6 +1,6 @@
 // Everything the reader has, kept in this browser: books, how far they are, covers and audio.
 
-const NAME = 'audibook';
+const NAME = 'tomehum';
 /** `cards` say how far each book is, `files` hold the books, `sounds` the audio by the name of its run. */
 const STORES = ['cards', 'files', 'covers', 'sounds'];
 

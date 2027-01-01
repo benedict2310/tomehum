@@ -1,4 +1,4 @@
-namespace bloodbook
+namespace tomehum
 
 fn says(written: str, heading: bool, want: str) {
     assert spoken(written, heading) == want

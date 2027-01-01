@@ -1,5 +1,5 @@
 /// Joins a book's finished audio into one chaptered M4B file.
-namespace bloodbook
+namespace tomehum
 
 pub struct Unfinished { pub missing: u64 }
 

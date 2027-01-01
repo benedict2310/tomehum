@@ -1,4 +1,4 @@
-namespace bloodbook
+namespace tomehum
 
 fn pieces(text: str) -> Vec<str> {
     let s = Script { text: std.bytes.Bytes.new(), lines: [] }

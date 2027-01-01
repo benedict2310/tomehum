@@ -1,5 +1,5 @@
 /// A browser has no PDFKit. The page reads PDFs with PDF.js and hands over what is printed on them.
-namespace bloodbook
+namespace tomehum
 
 pub service PdfKit { fn here() -> bool }
 pub layer PdfKit.Missing: PdfKit { fn here() -> bool { false } }

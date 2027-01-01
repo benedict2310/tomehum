@@ -1,5 +1,5 @@
 /// Reads Markdown by way of HTML, so its code, tables and notes are treated as anywhere else.
-namespace bloodbook
+namespace tomehum
 
 pub fn read_markdown(data: [u8]) -> Book fails { std.Malformed } {
     let book = Book.new(data.len())

@@ -1,5 +1,5 @@
 /// Reads EPUB 2 and 3 in spine order.
-namespace bloodbook
+namespace tomehum
 
 struct Item { id: str, path: str, nav: bool, cover: bool = false }
 

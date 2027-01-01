@@ -1,4 +1,4 @@
-namespace bloodbook
+namespace tomehum
 
 test "easing goes equally far at any frame rate" {
     let slow = eased(0.0, 1.0, 6.0, 0.1)

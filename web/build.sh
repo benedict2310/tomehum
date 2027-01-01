@@ -33,7 +33,7 @@ done > "$out/licences.txt"
 
 # The service worker keeps these from the first visit on, and the voice's own builds once one is used.
 cd "$out"
-files=$(find . -type f ! -name sw.js ! -path './phonon/wasm*' ! -path './pdf/wasm/*' ! -name licences.txt | sed 's|^\./||' | sort)
+files=$(find . -type f ! -name sw.js ! -path './phonon/wasm*' ! -path './pdf/wasm/*' | sed 's|^\./||' | sort)
 list=$(printf '"%s",' ./ $files)
 version=tomehum-$(cat $files | shasum -a 256 | cut -c1-12)
 sed -e "s|%VERSION%|$version|" -e "s|%FILES%|[${list%,}]|" sw.js > sw.new

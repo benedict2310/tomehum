@@ -1,5 +1,5 @@
 /// Compressed audio files, written with the system's encoder.
-namespace bloodbook
+namespace tomehum
 
 pub shareable extern service AudioFile {
     fn create(url: bloodkit.Obj, kind: u32, format: Format, layout: u64, flags: u32, mut file: u64) -> i32 = "ExtAudioFileCreateWithURL"

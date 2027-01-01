@@ -1,4 +1,4 @@
-namespace bloodbook
+namespace tomehum
 
 test "an EPUB 3 navigation page has contents and landmarks" {
     let (list, marks) = parse_nav("<html xmlns:epub='e'><nav epub:type='toc'><ol><li><a href='text/one.xhtml#top'>The <i>Quay</i></a></li></ol></nav><nav epub:type='landmarks'><a epub:type='bodymatter' href='text/one.xhtml'>Start</a></nav></html>", "book/nav.xhtml")?

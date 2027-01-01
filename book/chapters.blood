@@ -1,5 +1,5 @@
 /// The chapters of an audiobook.
-namespace bloodbook
+namespace tomehum
 
 /// A chapter of the finished file, and the run it starts with.
 pub struct Opening { pub title: str, pub run: u64 }

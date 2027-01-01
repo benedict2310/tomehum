@@ -1,5 +1,5 @@
 /// Reads PDFs with the system's PDFKit. Workers each open the file and take a run of pages.
-namespace bloodbook
+namespace tomehum
 
 pub shareable extern service PdfKit {
     @objc_class("PDFDocument") fn document_class() -> objc.ObjcClass

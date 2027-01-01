@@ -1,5 +1,5 @@
 /// What any PDF reader finds on the pages: printed lines and bookmarks. Turns them into a book.
-namespace bloodbook
+namespace tomehum
 
 /// One printed line. `x` is its left edge, `y` its height above the page's bottom and `size`
 /// the height of its letters, in points.

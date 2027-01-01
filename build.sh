@@ -1,11 +1,11 @@
 #!/bin/sh
-# Builds and locally signs build/Audibook.app.
+# Builds and locally signs build/Tomehum.app.
 set -eu
 cd "$(dirname "$0")"
 export PATH="$HOME/.blood/bin:$PATH"
-app=build/Audibook.app
+app=build/Tomehum.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp Info.plist "$app/Contents/"
-blood build bloodbook.main --opt 1 --lto thin -o "$app/Contents/MacOS/audibook"
+blood build tomehum.main --opt 1 --lto thin -o "$app/Contents/MacOS/tomehum"
 codesign --force --sign - "$app"

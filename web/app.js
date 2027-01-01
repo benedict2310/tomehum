@@ -546,7 +546,7 @@ function readyStripes(runs, ready) {
 function setting(on) {
   $('settings').hidden = !on;
   $('gear').setAttribute('aria-expanded', on);
-  if (on) store.used().then((n) => ($('space').textContent = n ? `Audibook uses ${megabytes(n)} in this browser.` : ''));
+  if (on) store.used().then((n) => ($('space').textContent = n ? `Tomehum uses ${megabytes(n)} in this browser.` : ''));
 }
 
 /** Joins the finished audio of a book into one chaptered file. */

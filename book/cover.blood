@@ -1,5 +1,5 @@
 /// Finds the picture on a book's cover. What it returns is the picture's file as the book holds it.
-namespace bloodbook
+namespace tomehum
 
 /// Smaller pictures are logos and ornaments.
 const SMALLEST: u64 = 120

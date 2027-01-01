@@ -1,6 +1,6 @@
 /// Where voices, books and audio are kept, and the helper processes that fill it.
 /// Each helper is this same program, so stopping one never disturbs the window.
-namespace bloodbook
+namespace tomehum
 
 /// A file of a voice: its name on disk, where it comes from and its size.
 struct Source {
@@ -49,14 +49,15 @@ fn make_folder(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if !std.sys.Fs.exists(path)? { std.sys.Fs.create_dir_mode(path, 0o755)? }
 }
 
-/// Takes over the folder from when the app was called Bloodbook. Audiobooks saved to Music stay where they are.
+/// Takes over the folder from one of the app's earlier names. Audiobooks saved to Music stay where they are.
 fn move_in(old: str, new: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     if std.sys.Fs.exists(old)? && !std.sys.Fs.exists(new)? { std.sys.Fs.rename(old, new)? }
 }
 
 pub fn Library.open() -> Library needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
     let home = std.sys.Env.var("HOME") ?? "/tmp"
-    let root = "$home/Library/Application Support/Audibook"
+    let root = "$home/Library/Application Support/Tomehum"
+    move_in("$home/Library/Application Support/Audibook", root)?
     move_in("$home/Library/Application Support/Bloodbook", root)?
     make_folder(root)?
     make_folder("$root/voices")?
@@ -64,7 +65,7 @@ pub fn Library.open() -> Library needs { std.sys.Env, std.sys.Fs } fails { std.s
     make_folder("$root/books")?
     let chosen = std.sys.Fs.read_text("$root/voice") catch { _ => "" }
     let r = Reader.of(std.text.trim(chosen))
-    Library { reader: r, chosen: r, root, audiobooks: "$home/Music/Audibook" }
+    Library { reader: r, chosen: r, root, audiobooks: "$home/Music/Tomehum" }
 }
 
 pub fn Library.choose(mut l: Library, r: Reader) needs { std.sys.Fs } {

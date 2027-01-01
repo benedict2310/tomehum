@@ -1,9 +1,9 @@
-/// Audibook: books to audiobooks with local voices. kit/ comes from BloodKit (MIT).
+/// Tomehum: books to audiobooks with local voices. kit/ comes from BloodKit (MIT).
 Package {
-    name: "bloodbook"
+    name: "tomehum"
     version: "0.1.0"
     toolchain: "0.0.28"
-    entry: "bloodbook.main"
+    entry: "tomehum.main"
     caps: [.Env, .Stdio, .Fs, .Scheduler, .Process]
     deps: [
         Dep { name: "objc", source: .Blood, allow_ffi: true }

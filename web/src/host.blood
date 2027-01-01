@@ -1,5 +1,5 @@
 /// What the page calls. Every answer goes into `out`; one that does not fit gives back minus its size instead.
-namespace bloodbook
+namespace tomehum
 
 fn answer(said: [u8], mut out: [u8]) -> i64 {
     if said.len() > out.len() { return 0 - said.len().to_i64() }

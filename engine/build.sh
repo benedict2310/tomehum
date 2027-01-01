@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET=15.0
 root=$PWD
 # Outside the package, because Blood refuses the symbolic links in these sources.
-cache=${BLOODBOOK_ENGINES:-$HOME/Library/Caches/bloodbook-engines}
+cache=${TOMEHUM_ENGINES:-$HOME/Library/Caches/tomehum-engines}
 mkdir -p vendor/lib "$cache"
 
 # fetch FOLDER URL COMMIT

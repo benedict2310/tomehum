@@ -1,5 +1,5 @@
 /// A book as ordered blocks over one shared text buffer.
-namespace bloodbook
+namespace tomehum
 
 @derive(Copy, Eq)
 pub enum Kind { Heading, Paragraph }

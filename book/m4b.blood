@@ -1,5 +1,5 @@
 /// The index of an MPEG-4 audiobook: one AAC or Opus track, and a text track naming its chapters.
-namespace bloodbook
+namespace tomehum
 
 /// Samples in a packet of AAC, and in one of Opus, whose clock always counts 48,000 a second.
 const PACKET: u64 = 1024

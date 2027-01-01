@@ -9,7 +9,7 @@ self.addEventListener('install', (e) => {
     // What this device used beyond that comes along, or an update would end offline use.
     // Without room for it the update still goes ahead, and it is fetched again when needed.
     for (const name of await caches.keys()) {
-      if (!name.startsWith('audibook-') || name === VERSION) continue;
+      if (!name.startsWith('tomehum-') || name === VERSION) continue;
       for (const { url } of await (await caches.open(name)).keys()) {
         if (await cache.match(url)) continue;
         const fresh = await fetch(url, { cache: 'no-cache' });
@@ -23,7 +23,7 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     // The voice has a cache of its own, under another name.
-    for (const name of await caches.keys()) if (name.startsWith('audibook-') && name !== VERSION) await caches.delete(name);
+    for (const name of await caches.keys()) if (name.startsWith('tomehum-') && name !== VERSION) await caches.delete(name);
     await self.clients.claim();
   })());
 });

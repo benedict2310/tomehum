@@ -1,6 +1,6 @@
 /// Groups the pieces of a script into audio files. A file's name comes from its words
 /// and voice, so finished ones are found again after quitting or moving the start.
-namespace bloodbook
+namespace tomehum
 
 /// Pieces in one file: about half a minute, so the first is ready quickly.
 const RUN: u64 = 4

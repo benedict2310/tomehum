@@ -1,6 +1,6 @@
 /// Turns imported blocks into a script to read aloud. Rules only drop or
 /// normalise characters. They never add or replace words.
-namespace bloodbook
+namespace tomehum
 
 @derive(Copy, Eq)
 pub enum Role { Chapter, Prose }

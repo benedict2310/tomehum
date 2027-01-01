@@ -1,5 +1,5 @@
 /// Makes the cover file of a book: a JPEG for the shelf and the audiobook, or an empty file if the book has no cover.
-namespace bloodbook
+namespace tomehum
 
 /// Rows of pixels a saved cover has at most. Players show it on a phone's whole screen.
 const COVER_ROWS: u64 = 1600

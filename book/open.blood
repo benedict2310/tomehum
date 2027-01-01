@@ -1,5 +1,5 @@
 /// Chooses a reader by content first, then by file name.
-namespace bloodbook
+namespace tomehum
 
 /// The formats of books, in the order the library shows them.
 pub const FORMATS: [str; 6] = ["EPUB", "PDF", "MOBI", "HTML", "Text", "Markdown"]

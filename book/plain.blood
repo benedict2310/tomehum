@@ -1,5 +1,5 @@
 /// Reads plain text, joining hard-wrapped lines into paragraphs.
-namespace bloodbook
+namespace tomehum
 
 /// Files with almost no blank lines put one paragraph on each line.
 const FEW_BLANKS: u64 = 50

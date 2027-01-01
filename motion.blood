@@ -1,5 +1,5 @@
 /// Movement in the window: values that ease to where they belong, and books in space.
-namespace bloodbook
+namespace tomehum
 
 /// `now` on its way to `to`. The same time brings it equally far at any frame rate.
 fn eased(now: f32, to: f32, speed: f32, dt: f32) -> f32 {

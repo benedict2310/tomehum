@@ -1,4 +1,6 @@
-# Audibook
+# Tomehum
+
+*The name: a **tome** is a big book, and the **hum** is the voice reading it to you.*
 
 Drop an EPUB, MOBI, PDF, HTML, Markdown or text book on the window and listen to it. Everything runs on your Mac; only the voices are downloaded, once. Written in [Blood](https://blood-lang.org) on [BloodKit](https://github.com/rastreus/bloodkit).
 
@@ -9,7 +11,7 @@ Drop an EPUB, MOBI, PDF, HTML, Markdown or text book on the window and listen to
 - Downloads a voice from the first screen. A download that stops goes on where it was.
 - Keeps a library: its own copy of every book, how far you are, and the audio made so far. With books of several formats, buttons narrow it to one of them. Removing a book deletes all of that, after asking.
 - Shows the book's own cover and puts it into the audiobook. A PDF's first page counts if it is a picture. Books without a cover get a drawn one in the library.
-- "Show in Finder" saves a finished book as one chaptered M4B in `Music/Audibook` and selects it, ready to copy anywhere.
+- "Show in Finder" saves a finished book as one chaptered M4B in `Music/Tomehum` and selects it, ready to copy anywhere.
 
 With "Reduce motion" on in macOS, the window keeps still.
 
@@ -30,7 +32,7 @@ Needs an Apple silicon Mac with macOS 15, Xcode's command line tools, Blood 0.0.
 
 ```sh
 sh engine/build.sh   # once: both voice engines
-sh build.sh          # build/Audibook.app
+sh build.sh          # build/Tomehum.app
 sh check.sh          # checks, lint and tests
 ```
 
@@ -38,7 +40,7 @@ sh check.sh          # checks, lint and tests
 
 ## In a browser
 
-`web/` is Audibook as a web page. It reads books with the same Blood code as the Mac app, compiled to WebAssembly, and speaks them with the fast voice.
+`web/` is Tomehum as a web page. It reads books with the same Blood code as the Mac app, compiled to WebAssembly, and speaks them with the fast voice.
 
 ```sh
 sh web/build.sh      # build/web; also needs Node and wasm-ld (brew install lld)
@@ -51,3 +53,20 @@ sh web/build.sh      # build/web; also needs Node and wasm-ld (brew install lld)
 - "Save audiobook" downloads the same chaptered M4B. A browser that can't make AAC sound uses Opus, which Apple's apps don't play.
 - PDFs go through PDF.js instead of PDFKit, so a few words can differ from the Mac app. In books with many listings it's more.
 - The graphics chip speaks where the browser offers it; otherwise the processor does. On an M4 Pro, that is about 95 and 13 times faster than listening.
+
+## Privacy
+
+Your books, their audio and your place stay on your device. There are no accounts, no cookies and no tracking.
+
+- The voices come from Hugging Face, which sees your IP address when they are downloaded, but nothing about your books.
+- The web page comes from GitHub Pages, and GitHub logs the IP addresses of its visitors.
+
+`web/privacy.html` says the same to people who use the page.
+
+## Using the audiobooks
+
+The voices are computer-generated. Say so when you share a recording, and don't pass it off as a real person reading. Only share audio of books you have the rights to.
+
+## Licence
+
+[MIT](LICENSE). Code from others keeps its own licence; [`third_party/`](third_party/README.md) lists it.

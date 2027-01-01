@@ -648,7 +648,7 @@ addEventListener('pointerdown', (e) => {
 });
 addEventListener('keydown', (e) => {
   if (e.key === 'Escape') setting(false);
-  if (e.key === ' ' && !e.target.closest('button, input') && state.book) {
+  if (e.key === ' ' && !e.target.closest('button, input, #settings') && state.book) {
     e.preventDefault();
     toggle();
   }

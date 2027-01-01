@@ -48,6 +48,8 @@ sh web/build.sh      # build/web; also needs Node and wasm-ld (brew install lld)
 
 `build/web` is plain files for any web server. Browsers want HTTPS for it, except on `localhost`. Try it with `python3 -m http.server -d build/web`.
 
+To publish it, set Settings → Pages → Source to "GitHub Actions" once, then run the "Pages" workflow on `main` from the Actions tab. Nothing is published without that run. The address is <https://benedict2310.github.io/tomehum/>.
+
 - Books, audio and your place stay in the browser. The page and its voice, which comes from Hugging Face, are downloaded once; after that it works offline.
 - A service worker adds the headers that WebAssembly threads need, so the server doesn't have to.
 - "Save audiobook" downloads the same chaptered M4B. A browser that can't make AAC sound uses Opus, which Apple's apps don't play.

@@ -699,6 +699,11 @@ goHome().catch(() => {
   say('This browser keeps no data for this page, as in a private window. Books can\u2019t be added here.', true);
 });
 
+// A page the browser brings back as it was may be older than the library.
+addEventListener('pageshow', (e) => {
+  if (e.persisted && !state.book) goHome().catch(() => {});
+});
+
 // The service worker keeps the page for offline use, and lets the voice use several processor cores.
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});

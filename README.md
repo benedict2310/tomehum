@@ -2,7 +2,11 @@
 
 *The name: a **tome** is a big book, and the **hum** is the voice reading it to you.*
 
-Drop an EPUB, MOBI, PDF, HTML, Markdown or text book on the window and listen to it. Everything runs on your Mac; only the voices are downloaded, once. Written in [Blood](https://blood-lang.org) on [BloodKit](https://github.com/rastreus/bloodkit).
+Drop an EPUB, MOBI, PDF, HTML, Markdown or text book on the window and listen to it. Everything runs on your own device; only the voices are downloaded, once.
+
+**[Open Tomehum in your browser](https://benedict2310.github.io/tomehum/)**, or [build the Mac app](#build).
+
+Written in [Blood](https://blood-lang.org) on [BloodKit](https://github.com/rastreus/bloodkit).
 
 - Finds where the book starts and ends. It trusts the book's own labels where they make sense: EPUB landmarks and contents lists, HTML section types and PDF bookmarks. Otherwise it goes by headings and by how the text reads. Click another line to start there, or press the eye to see the end and move it.
 - Leaves out licences, contents lists, page numbers, running headers, footnotes and their marks, and, after the text, thanks, notes, bibliographies, indexes and adverts. Epilogues, afterwords and appendices are read.
@@ -40,7 +44,7 @@ sh check.sh          # checks, lint and tests
 
 ## In a browser
 
-`web/` is Tomehum as a web page. It reads books with the same Blood code as the Mac app, compiled to WebAssembly, and speaks them with the fast voice.
+[The web version](https://benedict2310.github.io/tomehum/) lives in `web/`. It reads books with the same Blood code as the Mac app, compiled to WebAssembly, and speaks them with the fast voice.
 
 ```sh
 sh web/build.sh      # build/web; also needs Node and wasm-ld (brew install lld)
@@ -48,11 +52,8 @@ sh web/build.sh      # build/web; also needs Node and wasm-ld (brew install lld)
 
 `build/web` is plain files for any web server. Browsers want HTTPS for it, except on `localhost`. Try it with `python3 -m http.server -d build/web`.
 
-To publish it, set Settings → Pages → Source to "GitHub Actions" once, then run the "Pages" workflow on `main` from the Actions tab. Nothing is published without that run. The address is <https://benedict2310.github.io/tomehum/>.
-
 - Books, audio and your place stay in the browser. The page and its voice, which comes from Hugging Face, are downloaded once; after that it works offline.
-- A service worker adds the headers that WebAssembly threads need, so the server doesn't have to.
-- "Save audiobook" downloads the same chaptered M4B. A browser that can't make AAC sound uses Opus, which Apple's apps don't play.
+- "Download audiobook" saves the same chaptered M4B, once the voice has finished the whole book. A browser that can't make AAC sound uses Opus, which Apple's apps don't play.
 - PDFs go through PDF.js instead of PDFKit, so a few words can differ from the Mac app. In books with many listings it's more.
 - The graphics chip speaks where the browser offers it; otherwise the processor does. On an M4 Pro, that is about 95 and 13 times faster than listening.
 
@@ -62,8 +63,6 @@ Your books, their audio and your place stay on your device. There are no account
 
 - The voices come from Hugging Face, which sees your IP address when they are downloaded, but nothing about your books.
 - The web page comes from GitHub Pages, and GitHub logs the IP addresses of its visitors.
-
-`web/privacy.html` says the same to people who use the page.
 
 ## Using the audiobooks
 

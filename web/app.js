@@ -194,7 +194,7 @@ async function shelfItem(card) {
       make('button', { type: 'button', className: 'pill strong', textContent: 'Remove', onclick: () => remove(card) }),
       make('button', { type: 'button', className: 'pill', textContent: 'Keep', onclick: () => again('') }));
   } else {
-    if (done) acts.append(icon('save', 'Save audiobook', () => save(card)));
+    if (done) acts.append(icon('save', 'Download audiobook', () => save(card)));
     acts.append(icon('trash', 'Remove', () => again(card.id)));
   }
   const li = make('li', { className: asking ? 'asking' : '' }, book3d(card.id, 70, await coverFor(card.id)), open, acts);
@@ -528,7 +528,11 @@ function drawBar() {
   $('made').style.background = begun ? readyStripes(script.runs, ready) : 'none';
   $('this-book').hidden = !begun || !inReader();
   $('save').disabled = !done || state.saving;
-  $('audio').textContent = state.note || (done ? audio : `${audio}. The audiobook can be saved once it is complete.`);
+  $('download').hidden = !inReader();
+  // Not `disabled`, which would keep a tap or the keyboard from getting the reason.
+  $('download').setAttribute('aria-disabled', !done || !!state.saving);
+  tipped($('download'), state.saving ? 'Saving the audiobook\u2026' : done ? 'Download audiobook' : 'You can download the audiobook once the voice has finished the whole book');
+  $('audio').textContent = state.note || (done ? audio : `${audio}. The audiobook can be downloaded once it is complete.`);
   for (const b of $('speeds').children) b.setAttribute('aria-pressed', +b.dataset.rate === state.rate);
 }
 
@@ -629,6 +633,11 @@ $('restart').onclick = async () => {
   placeMark(true);
 };
 $('save').onclick = () => save(state.book.card);
+$('download').onclick = (e) => {
+  if (e.currentTarget.getAttribute('aria-disabled') !== 'true') return save(state.book.card);
+  showTip(e.currentTarget);
+  setTimeout(showTip, 4000);
+};
 $('state').onclick = () => !inReader() && openBook(state.book.card);
 $('speeds').append(...SPEEDS.map((rate) => {
   const b = make('button', { type: 'button', className: 'pill', textContent: `${rate}\u00d7` });
@@ -678,15 +687,18 @@ addEventListener('drop', (e) => {
 });
 
 document.addEventListener('pointerover', (e) => {
-  const el = e.pointerType === 'mouse' && e.target.closest?.('[data-tip]');
+  showTip(e.pointerType === 'mouse' && e.target.closest?.('[data-tip]'));
+});
+
+function showTip(el) {
   const tip = $('tip');
   tip.classList.toggle('shown', !!el);
   if (!el) return;
   tip.textContent = el.dataset.tip;
   const r = el.getBoundingClientRect();
   const x = Math.max(8, Math.min(r.x + r.width / 2 - tip.offsetWidth / 2, innerWidth - tip.offsetWidth - 8));
-  tip.style.transform = `translate(${x}px, ${r.y < 120 ? r.bottom + 7 : r.y - 33}px)`;
-});
+  tip.style.transform = `translate(${x}px, ${r.y < 120 ? r.bottom + 7 : r.y - tip.offsetHeight - 8}px)`;
+}
 
 // ---- Start
 

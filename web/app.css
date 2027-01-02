@@ -17,7 +17,7 @@
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
 html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
-body { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+body { display: grid; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
 #light { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; }
 h1 { font-size: 26px; line-height: 1.2; font-weight: 650; letter-spacing: -.01em; }
 p, small { font-size: 13px; }
@@ -37,9 +37,9 @@ button:focus-visible, li:focus-visible, .open:focus-visible { outline: 2px solid
 .pill { padding: 0 16px; white-space: nowrap; }
 .strong, .pill[aria-pressed=true] { background: var(--ember); color: #fff; font-weight: 600; text-shadow: 0 1px 2px #5a2a0a66; }
 .strong svg { filter: drop-shadow(0 1px 1px #5a2a0a55); }
-.pill:disabled { opacity: .45; cursor: default; }
+.pill:disabled, .round[aria-disabled=true] { opacity: .45; cursor: default; }
 @media (hover: hover) {
-  .round:hover, .pill:hover:enabled { background: #ffffff33; }
+  .round:not([aria-disabled=true]):hover, .pill:hover:enabled { background: #ffffff33; }
   .strong:hover, .pill[aria-pressed=true]:hover:enabled { background: #ffbb8a; box-shadow: 0 0 34px #f5822f55; }
 }
 
@@ -133,7 +133,7 @@ button:focus-visible, li:focus-visible, .open:focus-visible { outline: 2px solid
 .row > * { flex: 1; padding: 0; }
 
 #tip {
-  position: fixed; top: 0; left: 0; padding: 3px 10px; border-radius: 8px; background: #38363af2; font-size: 12px; white-space: nowrap;
+  position: fixed; top: 0; left: 0; padding: 3px 10px; border-radius: 8px; background: #38363af2; font-size: 12px; width: max-content; max-width: calc(100vw - 16px);
   pointer-events: none; opacity: 0; transition: opacity .12s; z-index: 4;
 }
 #tip.shown { opacity: 1; }
@@ -153,6 +153,10 @@ button:focus-visible, li:focus-visible, .open:focus-visible { outline: 2px solid
 @media (max-width: 640px) {
   :root { --side: 26px; --bar: 76px; }
   #library > header { padding-top: 24px; }
+  #bar { gap: 6px; }
+  #bar .round:not(.strong) { width: 44px; }
+  #bar .pill { padding: 0 12px; }
+  #state small { white-space: normal; max-height: 3.75em; line-height: 1.25; }
   #reader > header { padding-top: 16px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; row-gap: 0; }
   #about { display: contents; }
   #cover { grid-row: 1 / 4; padding: 0 8px 0 4px; }
